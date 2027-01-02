@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -51,6 +52,10 @@ type nativeTarget struct {
 	// start at a given moment closes it then, instead of relying on a delay
 	// outlasting the code under test.
 	startGate chan struct{}
+	// accepted runs when Exec has accepted a supervisor, not a canceler, which
+	// startGate may still hold. A test that ends a call whose exec was accepted
+	// cancels from it.
+	accepted func()
 	// refuseCancel fails every canceler exec, as an unreachable engine does.
 	refuseCancel bool
 	// refuseAttach fails every exec with its input attached.
@@ -234,10 +239,10 @@ func (f *nativeTarget) launch(cmd *exec.Cmd, gate <-chan struct{}, finished func
 
 func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	f.mu.Lock()
-	gate := f.startGate
+	gate, accepted := f.startGate, f.accepted
 	f.mu.Unlock()
 	if isCanceler(args) {
-		gate = nil
+		gate, accepted = nil, nil
 	}
 	options := tcexec.NewProcessOptions(args)
 	for _, opt := range opts {
@@ -249,6 +254,9 @@ func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.P
 	}
 	if cmd == nil {
 		return 127, strings.NewReader(missingPython), nil
+	}
+	if accepted != nil {
+		accepted()
 	}
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -622,7 +630,7 @@ func TestNativeCommandAdmitsOnlyClusterAndAttachedContainers(t *testing.T) {
 func TestNativeCommandWaitsForTheTopologyGate(t *testing.T) {
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
-	assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
 		_, err := cluster.RunNativeCommand(ctx, target, NativeCommand{Argv: []string{"true"}, Timeout: time.Second, MaxStdout: 1, MaxStderr: 1})
 		return err
 	})
@@ -776,6 +784,7 @@ func TestNativeCommandStartupAllowanceKeepsCallerDeadline(t *testing.T) {
 }
 
 func TestNativeCommandCancellationStopsOnlyItsCommand(t *testing.T) {
+	t.Parallel()
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -930,7 +939,7 @@ func TestNativeCommandStartedLateInARestartedContainer(t *testing.T) {
 	cluster := nativeCluster()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	time.AfterFunc(100*time.Millisecond, cancel)
+	target.accepted = cancel
 	_, err := cluster.RunNativeCommand(ctx, target, waiterCommand(target, "crossing", time.Minute))
 	var unstopped *NativeCommandUnstoppedError
 	if !errors.As(err, &unstopped) {
@@ -955,6 +964,7 @@ func TestNativeCommandStartedLateInARestartedContainer(t *testing.T) {
 // still run: the call reports it as unconfirmed, and the restart that ends
 // the command confirms it.
 func TestNativeCommandSupervisorKilledBySignal(t *testing.T) {
+	t.Parallel()
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
 	result := make(chan error, 1)

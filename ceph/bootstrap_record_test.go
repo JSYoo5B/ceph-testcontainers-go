@@ -211,7 +211,7 @@ var bootstrapRecordMethods = map[string][]string{
 	"launchStrings":         {".mu.RLock", ".mu.RUnlock"},
 	"identity":              {"clusterutil.RLockMutex", ".mu.RUnlock", "cephconf.ClusterFSID"},
 	"connection":            {"clusterutil.RLockMutex", ".mu.RUnlock", "bytes.Clone", "bytes.Clone"},
-	"diagnosticKeyring":     {"diagnosticLock", ".mu.RUnlock", "bytes.Clone"},
+	"diagnosticKeyring":     {"clusterutil.RLockMutex", ".mu.RUnlock", "bytes.Clone"},
 	"applyDefaultCRUSHRule": {".mu.Lock", ".mu.Unlock", "cephconf.SetGlobal"},
 	"publishKeyring":        {".mu.Lock", ".mu.Unlock"},
 	"publishConfig":         {".mu.Lock", ".mu.Unlock"},

@@ -2,10 +2,7 @@ package fault
 
 import (
 	"context"
-	"errors"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -20,7 +17,7 @@ func (contextLockClient) GetContainerID() string { return "osd-0" }
 
 func TestEndpointRestoreQueuedDeadline(t *testing.T) {
 	link, docker := newLinkFake()
-	assertContextLockQueued(t, &link.mu, link.Restore)
+	clustertest.AssertContextLockQueued(t, &link.mu, link.Restore)
 	if docker.connects != 0 || docker.closes != 0 || link.complete {
 		t.Fatal("queued endpoint restore mutated Docker or completion state")
 	}
@@ -34,7 +31,7 @@ func TestSerializedNetworkNestedGateReturnsOriginalHandle(t *testing.T) {
 	cluster := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: link.NetworkName})
 	trackInterruption(cluster, link.NetworkName+"/osd-0", link)
 	var result *NetworkInterruption
-	assertContextLockQueued(t, &link.mu, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, &link.mu, func(ctx context.Context) error {
 		var err error
 		result, err = InterruptNetwork(ctx, cluster, contextLockClient{}, ceph.PublicNetworkPlane)
 		return err
@@ -47,38 +44,12 @@ func TestSerializedNetworkNestedGateReturnsOriginalHandle(t *testing.T) {
 	}
 }
 
-func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(context.Context) error) {
-	t.Helper()
-	mutex.Lock()
-	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
-	defer release()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	result := make(chan error, 1)
-	go func() { result <- operation(ctx) }()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("queued operation returned %v; want caller deadline", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		// Release before failing so a regression leaves no abandoned worker.
-		release()
-		select {
-		case _ = <-result:
-		case <-time.After(time.Second):
-		}
-		t.Fatal("queued operation did not honor its short caller deadline")
-	}
-	release()
-}
-
 // Deadline expiry while waiting for the cluster gate must not reach Docker
 // or reserve an endpoint; a later operation can still acquire the same gate.
 func TestNetworkInterruptionQueuedTopologyDeadline(t *testing.T) {
 	c := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: "cluster-network"})
 	view := testhelper.TestState(c)
-	assertContextLockQueued(t, view.Mutex, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, view.Mutex, func(ctx context.Context) error {
 		link, err := InterruptNetwork(ctx, c, contextLockClient{}, ceph.PublicNetworkPlane)
 		if link != nil {
 			t.Error("queued operation returned a new endpoint handle")

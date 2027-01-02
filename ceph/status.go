@@ -3,8 +3,6 @@ package ceph
 import (
 	"context"
 	"fmt"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // Status contains the subset of ceph status JSON used for readiness.
@@ -51,29 +49,4 @@ func (c *Container) waitForClean(ctx context.Context) error {
 		err = pgsNotClean(s)
 		return err == nil, err
 	})
-}
-
-// pollCluster admits each observation under the topology lock but leaves
-// the lock free during the query, including while Terminate stops daemons.
-// Poll retries all errors, so signal termination separately from query errors.
-func (c *Container) pollCluster(ctx context.Context, observe func() (bool, error)) error {
-	var stopped error
-	err := clusterutil.Poll(ctx, func() (bool, error) {
-		if stopped = c.lockTopologyStep(ctx); stopped != nil {
-			return true, nil
-		}
-		c.mu.Unlock()
-		done, err := observe()
-		// Terminate closes native admission before taking the topology
-		// lock. A late ready reply must not outlive that decision.
-		if c.native.calls.isClosed() {
-			stopped = errClusterTerminated
-			return true, nil
-		}
-		return done, err
-	})
-	if err != nil {
-		return err
-	}
-	return stopped
 }

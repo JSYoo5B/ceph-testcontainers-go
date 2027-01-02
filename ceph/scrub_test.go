@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -79,42 +80,44 @@ func scrubReport(state, stamp string) string {
 }
 
 func TestScrubPGWaitsForANewerNativeStamp(t *testing.T) {
-	ctr := &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
-		scrubReport("active+clean", "03"), scrubReport("active+clean+scrubbing+deep", "03"),
-		scrubReport("active+clean+inconsistent", "10"),
-	}}
-	cluster := poolFixtureCluster(ctr, 2)
-	cluster.settings.startupTimeout = 10 * time.Second
-	if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 3 {
-		t.Fatalf("deep scrub did not wait for its report: reads=%d %v", ctr.reads, err)
-	}
-	if want := []string{"pg deep-scrub 7.0"}; !slices.Equal(scrubCommands(ctr.poolFixtureContainer), want) {
-		t.Fatalf("unexpected scrub commands: %v", scrubCommands(ctr.poolFixtureContainer))
-	}
-	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
-		scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+scrubbing+deep+inconsistent+repair", "10"),
-		scrubReport("active+clean", "27"),
-	}}
-	cluster = poolFixtureCluster(ctr, 2)
-	cluster.settings.startupTimeout = 10 * time.Second
-	if err := cluster.RepairPG(t.Context(), "7.0"); err != nil {
-		t.Fatalf("repair failed: %v", err)
-	}
-	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
-		scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+inconsistent+failed_repair", "27"),
-		scrubReport("active+clean+inconsistent+failed_repair", "27"), scrubReport("active+clean+inconsistent+failed_repair", "30"),
-	}}
-	cluster = poolFixtureCluster(ctr, 2)
-	if err := cluster.RepairPG(t.Context(), "7.0"); err == nil || !strings.Contains(err.Error(), "still") {
-		t.Fatalf("unrepaired PG passed: %v", err)
-	}
-	if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 4 {
-		t.Fatalf("scrub after failed repair: reads=%d %v", ctr.reads, err)
-	}
-	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{scrubReport("active+clean", "03")}}
-	if err := poolFixtureCluster(ctr, 2).DeepScrubPG(t.Context(), "7.0"); err == nil {
-		t.Fatal("unchanged scrub stamp satisfied the wait")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctr := &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
+			scrubReport("active+clean", "03"), scrubReport("active+clean+scrubbing+deep", "03"),
+			scrubReport("active+clean+inconsistent", "10"),
+		}}
+		cluster := poolFixtureCluster(ctr, 2)
+		cluster.settings.startupTimeout = 10 * time.Second
+		if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 3 {
+			t.Fatalf("deep scrub did not wait for its report: reads=%d %v", ctr.reads, err)
+		}
+		if want := []string{"pg deep-scrub 7.0"}; !slices.Equal(scrubCommands(ctr.poolFixtureContainer), want) {
+			t.Fatalf("unexpected scrub commands: %v", scrubCommands(ctr.poolFixtureContainer))
+		}
+		ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
+			scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+scrubbing+deep+inconsistent+repair", "10"),
+			scrubReport("active+clean", "27"),
+		}}
+		cluster = poolFixtureCluster(ctr, 2)
+		cluster.settings.startupTimeout = 10 * time.Second
+		if err := cluster.RepairPG(t.Context(), "7.0"); err != nil {
+			t.Fatalf("repair failed: %v", err)
+		}
+		ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
+			scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+inconsistent+failed_repair", "27"),
+			scrubReport("active+clean+inconsistent+failed_repair", "27"), scrubReport("active+clean+inconsistent+failed_repair", "30"),
+		}}
+		cluster = poolFixtureCluster(ctr, 2)
+		if err := cluster.RepairPG(t.Context(), "7.0"); err == nil || !strings.Contains(err.Error(), "still") {
+			t.Fatalf("unrepaired PG passed: %v", err)
+		}
+		if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 4 {
+			t.Fatalf("scrub after failed repair: reads=%d %v", ctr.reads, err)
+		}
+		ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{scrubReport("active+clean", "03")}}
+		if err := poolFixtureCluster(ctr, 2).DeepScrubPG(t.Context(), "7.0"); err == nil {
+			t.Fatal("unchanged scrub stamp satisfied the wait")
+		}
+	})
 }
 
 // TestDeepScrubResolvesANonCanonicalPGID shows that a PG ID with leading
@@ -180,5 +183,24 @@ func TestScrubWaitRetriesAnIncompleteReport(t *testing.T) {
 	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{""}}
 	if err := poolFixtureCluster(ctr, 2).DeepScrubPG(t.Context(), "7.0"); !errors.Is(err, ErrInvalidRequest) || len(scrubCommands(ctr.poolFixtureContainer)) != 0 {
 		t.Fatalf("a PG missing before the request: %v", err)
+	}
+}
+
+func TestScrubOperationsRefuseAnInvalidTypedPGIDWithoutANativeCall(t *testing.T) {
+	for _, pgid := range []PGID{"", "7", "7.0; rm", "7.G", "PG"} {
+		ctr := scrubFixture()
+		c := poolFixtureCluster(ctr, 2)
+		if err := c.DeepScrubPG(t.Context(), pgid); err == nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("DeepScrubPG(%q): %v", pgid, err)
+		}
+		if err := c.RepairPG(t.Context(), pgid); err == nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("RepairPG(%q): %v", pgid, err)
+		}
+		if objects, err := (&Observer{target: c}).PGInconsistencies(t.Context(), pgid); err == nil || objects != nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("PGInconsistencies(%q): %v %v", pgid, objects, err)
+		}
+		if len(ctr.Calls) != 0 {
+			t.Fatalf("invalid PG %q reached native CLI: %v", pgid, ctr.Calls)
+		}
 	}
 }

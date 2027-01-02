@@ -136,3 +136,50 @@ func TestContainerOwnedOSDStateUsesRegistrations(t *testing.T) {
 		}
 	}
 }
+
+const osdDumpReply = `{"epoch":1,"flags":"sortbitwise,noout,noup","osds":[{"osd":1,"uuid":"u1","up":1,"in":0,"weight":0.5},{"osd":0,"uuid":"u0","up":1,"in":1,"weight":1}]}`
+
+func TestReadOSDFlagsSortedFromDump(t *testing.T) {
+	cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(osdDumpReply)}}
+	got, err := readOSDFlags(context.Background(), cli.run)
+	if err != nil || !reflect.DeepEqual(got, []OSDFlag{"noout", "noup", "sortbitwise"}) {
+		t.Fatalf("flags = %v, %v", got, err)
+	}
+	if !reflect.DeepEqual(cli.calls, []string{osdDumpCmd}) {
+		t.Fatalf("calls = %q", cli.calls)
+	}
+	cli = &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(`{"epoch":1,"flags":"","osds":[]}`)}}
+	if got, err := readOSDFlags(context.Background(), cli.run); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("no flags = %#v, %v", got, err)
+	}
+}
+
+func TestReadOSDFlagsErrors(t *testing.T) {
+	boom := errors.New("boom")
+	cli := &fakeCLI{errs: map[string]error{osdDumpCmd: boom}}
+	if got, err := readOSDFlags(context.Background(), cli.run); got != nil || err != boom {
+		t.Fatalf("command error = %v, %v", got, err)
+	}
+	// A missing flags field must not read as "no flags set".
+	for name, reply := range map[string]string{"missing flags": `{"epoch":1,"osds":[]}`, "null flags": `{"epoch":1,"flags":null,"osds":[]}`, "missing osds": `{"epoch":1,"flags":""}`, "empty token": `{"epoch":1,"flags":"noout,,noup","osds":[]}`, "duplicate": `{"epoch":1,"flags":"noout,noout","osds":[]}`} {
+		cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(reply)}}
+		if got, err := readOSDFlags(context.Background(), cli.run); got != nil || err == nil {
+			t.Fatalf("%s: got %v, %v", name, got, err)
+		}
+	}
+}
+
+func TestReadOSDPolicyDumpSnapshotAndErrorShape(t *testing.T) {
+	cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(osdDumpReply)}}
+	snap, err := readOSDPolicyDump(context.Background(), cli.run)
+	if err != nil || len(snap.osds) != 2 || snap.osds[1].In || !snap.osds[0].In || snap.osds[1].Weight != 0.5 {
+		t.Fatalf("snapshot = %+v, %v", snap, err)
+	}
+	// Even on failure the snapshot map is usable, as callers index into it.
+	boom := errors.New("boom")
+	cli = &fakeCLI{errs: map[string]error{osdDumpCmd: boom}}
+	snap, err = readOSDPolicyDump(context.Background(), cli.run)
+	if err != boom || snap.osds == nil || len(snap.osds) != 0 {
+		t.Fatalf("failed snapshot = %+v, %v", snap, err)
+	}
+}

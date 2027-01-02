@@ -82,7 +82,7 @@ func TestFaultRegistryReserveSettleRelease(t *testing.T) {
 	if err != nil || token == nil || previous != nil {
 		t.Fatalf("first reservation: %v %v %v", token, previous, err)
 	}
-	if got := c.faultsOf(faultNetworkProfile); len(got) != 1 || got["net/osd-0"] != nil {
+	if got := c.faults.handles(faultNetworkProfile); len(got) != 1 || got["net/osd-0"] != nil {
 		t.Fatalf("a reservation must be a key without a handle: %v", got)
 	}
 	_, previous, err = c.faults.reserve(ctx, faultNetworkProfile, "net/osd-0")
@@ -110,7 +110,7 @@ func TestFaultRegistryReserveSettleRelease(t *testing.T) {
 	// Settling without a handle frees only that reservation.
 	c.faults.settle(other, "", nil, nil, nil)
 	c.faults.settle(pause, "", nil, nil, nil)
-	if got := c.faultsOf(faultNetworkProfile); len(got) != 1 || got["net/osd-0"] != lease || len(c.faultsOf(faultContainerPause)) != 0 {
+	if got := c.faults.handles(faultNetworkProfile); len(got) != 1 || got["net/osd-0"] != lease || len(c.faults.handles(faultContainerPause)) != 0 {
 		t.Fatalf("handle-less settles changed other keys: %v", c.faults.entries)
 	}
 	if !c.faults.tracks(token) || !c.faults.release(token) || c.faults.tracks(token) || c.faults.release(token) {
@@ -139,7 +139,7 @@ func TestFaultRegistryStaleTokenCannotTouchSuccessor(t *testing.T) {
 	}
 	c.faults.settle(first, "", "stale", nil, nil)
 	c.faults.settle(first, "", nil, nil, nil)
-	if got := c.heldFault(faultBlocklist, "10.0.0.1:0/1"); got != "second" {
+	if got := c.faults.handle(faultBlocklist, "10.0.0.1:0/1"); got != "second" {
 		t.Fatalf("a stale settle replaced or freed the successor: %v", got)
 	}
 	if c.faults.release(nil) || c.faults.tracks(nil) {
@@ -181,13 +181,13 @@ func TestFaultRegistryCompletionKindsReturnPreviousHandle(t *testing.T) {
 			t.Fatalf("kind %v: a complete fault was not replaced: %v", kind, err)
 		}
 		c.faults.settle(token, "", nil, nil, nil)
-		if got := c.heldFault(kind, "net/osd-0"); got != previous {
+		if got := c.faults.handle(kind, "net/osd-0"); got != previous {
 			t.Fatalf("kind %v: a failed replacement dropped the complete fault: %v", kind, got)
 		}
 		token, _, _ = c.faults.reserve(t.Context(), kind, "net/osd-0")
 		next := &modelFault{c: c, log: &log}
 		c.faults.settle(token, "net", next, next.undo, next.complete)
-		if got := c.heldFault(kind, "net/osd-0"); got != next || token.replaced != nil {
+		if got := c.faults.handle(kind, "net/osd-0"); got != next || token.replaced != nil {
 			t.Fatalf("kind %v: the replacement was not recorded: %v", kind, got)
 		}
 	}
@@ -242,7 +242,7 @@ func TestTerminateUndoesFaultPhasesInOrderAndLockMode(t *testing.T) {
 			t.Fatalf("undo %s ran with the wrong lock mode", entry)
 		}
 	}
-	if len(c.faultsOf(faultBlocklist)) != 1 || len(c.faultsOf(faultFullRatios)) != 1 {
+	if len(c.faults.handles(faultBlocklist)) != 1 || len(c.faults.handles(faultFullRatios)) != 1 {
 		t.Fatal("tracked overrides were dropped; they end with the cluster")
 	}
 	if c.faults.entries[faultID{faultNetworkProfile, "delay-reserved"}] != reserved {
@@ -263,7 +263,7 @@ func TestTerminateFailedUndoStaysTrackedAndRetryable(t *testing.T) {
 			t.Fatalf("Terminate error %v lacks %q", err, want)
 		}
 	}
-	if c.heldFault(faultNetworkProfile, "delay") != delay || c.heldFault(faultNetworkInterruption, "link") != link || c.heldFault(faultContainerPause, "pause") != pause {
+	if c.faults.handle(faultNetworkProfile, "delay") != delay || c.faults.handle(faultNetworkInterruption, "link") != link || c.faults.handle(faultContainerPause, "pause") != pause {
 		t.Fatal("a failed undo left the registry")
 	}
 	if !c.closed {
@@ -276,12 +276,12 @@ func TestTerminateFailedUndoStaysTrackedAndRetryable(t *testing.T) {
 	if !delay.done || !link.done || !pause.done || len(log) != 3 {
 		t.Fatalf("retry did not undo every failed fault: %v", log)
 	}
-	if len(c.faultsOf(faultNetworkProfile)) != 0 {
+	if len(c.faults.handles(faultNetworkProfile)) != 0 {
 		t.Fatal("a restored delay was not released")
 	}
 	// Complete interruptions and pauses stay registered; undoing them again
 	// is the handle's no-op.
-	if c.heldFault(faultNetworkInterruption, "link") != link || c.heldFault(faultContainerPause, "pause") != pause {
+	if c.faults.handle(faultNetworkInterruption, "link") != link || c.faults.handle(faultContainerPause, "pause") != pause {
 		t.Fatal("complete endpoint or freeze faults were dropped")
 	}
 }
@@ -328,7 +328,7 @@ func TestSettleAfterTerminateReportsClosed(t *testing.T) {
 		t.Fatalf("settle after Terminate reported closed=%v, undo log %v", closed, log)
 	}
 	// The caller self-restores, which releases the entry.
-	if err := f.undo(t.Context()); err != nil || len(c.faultsOf(faultNetworkProfile)) != 0 {
+	if err := f.undo(t.Context()); err != nil || len(c.faults.handles(faultNetworkProfile)) != 0 {
 		t.Fatal("self-restore after a late settle left the entry")
 	}
 }
@@ -367,7 +367,7 @@ func TestTerminateConcurrentWithDelayRestore(t *testing.T) {
 				t.Fatal("Terminate and a concurrent Restore deadlocked")
 			}
 		}
-		if len(c.faultsOf(faultNetworkProfile)) != 0 || restores == 0 {
+		if len(c.faults.handles(faultNetworkProfile)) != 0 || restores == 0 {
 			t.Fatal("the lease was not released")
 		}
 	}

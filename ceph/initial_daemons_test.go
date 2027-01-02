@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -292,109 +293,93 @@ func TestInitialOSDStartFailureKeepsEveryCreatedOSDOwned(t *testing.T) {
 }
 
 func TestInitialOSDStartFailureStartsNoFurtherOSD(t *testing.T) {
-	cluster, _, runner := newInitialOSDCluster(options{osds: 6})
-	refused := errors.New("container start refused")
-	runner.fail = map[int]error{0: refused}
-	// The first initialOSDStarts starts meet before osd.0 fails, so that the
-	// launcher has scheduled all of them. osd.1 to osd.3 are held until the
-	// launcher waits for its starts: freeing their slots earlier could let it
-	// schedule a further OSD before it observes the failure of osd.0.
-	var mu sync.Mutex
-	entered, further := 0, 0
-	all := make(chan struct{})
-	release := make(chan struct{})
-	runner.gate = func(_ context.Context, id int) {
-		mu.Lock()
-		if id >= initialOSDStarts {
-			further++
-			mu.Unlock()
-			return
-		}
-		entered++
-		if entered == initialOSDStarts {
-			close(all)
-		}
-		mu.Unlock()
-		<-all
-		if id != 0 {
-			<-release
-		}
-	}
-	done := make(chan error, 1)
-	go func() { done <- cluster.startInitialOSDs(t.Context()) }()
-	select {
-	case <-all:
-	case err := <-done:
-		t.Fatalf("returned %v before %d starts met", err, initialOSDStarts)
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%d starts did not meet", initialOSDStarts)
-	}
-	waitOSDLauncherJoins(t)
-	close(release)
-	if err := <-done; !errors.Is(err, refused) {
-		t.Fatalf("got %v", err)
-	}
-	daemons := runner.daemons()
-	if further != 0 || len(daemons) != initialOSDStarts || cluster.fleet.osdHandles.count() != 6 {
-		t.Fatalf("created %d containers (%d after the failure) for %d registered OSDs", len(daemons), further, cluster.fleet.osdHandles.count())
-	}
-	for id := range 6 {
-		if (daemons[id] != nil) != (cluster.fleet.osdHandles.get(id).Container != nil) {
-			t.Fatalf("osd.%d ownership does not match its container", id)
-		}
-	}
-	if err := cluster.Terminate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	for id, daemon := range daemons {
-		if daemon.terminations != 1 {
-			t.Fatalf("osd.%d terminated %d times", id, daemon.terminations)
-		}
-	}
-}
-
-// waitOSDLauncherJoins returns once startOSDs has stopped scheduling and waits
-// for the starts it began, which its goroutine stack shows. The launcher
-// exposes no other signal, and the test must not change it.
-func waitOSDLauncherJoins(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	buf := make([]byte, 1<<20)
-	for time.Now().Before(deadline) {
-		n := runtime.Stack(buf, true)
-		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
-			if strings.Contains(g, ".osdFleet.startOSDs(") && strings.Contains(g, "sync.(*WaitGroup).Wait(") {
+	synctest.Test(t, func(t *testing.T) {
+		cluster, _, runner := newInitialOSDCluster(options{osds: 6})
+		refused := errors.New("container start refused")
+		runner.fail = map[int]error{0: refused}
+		// The first initialOSDStarts starts meet before osd.0 fails, so that the
+		// launcher has scheduled all of them. osd.1 to osd.3 are held until the
+		// launcher waits for its starts: freeing their slots earlier could let it
+		// schedule a further OSD before it observes the failure of osd.0.
+		var mu sync.Mutex
+		entered, further := 0, 0
+		all := make(chan struct{})
+		release := make(chan struct{})
+		runner.gate = func(_ context.Context, id int) {
+			mu.Lock()
+			if id >= initialOSDStarts {
+				further++
+				mu.Unlock()
 				return
 			}
+			entered++
+			if entered == initialOSDStarts {
+				close(all)
+			}
+			mu.Unlock()
+			<-all
+			if id != 0 {
+				<-release
+			}
 		}
-		runtime.Gosched()
-	}
-	t.Fatal("startOSDs did not wait for its starts")
+		done := make(chan error, 1)
+		go func() { done <- cluster.startInitialOSDs(t.Context()) }()
+		select {
+		case <-all:
+		case err := <-done:
+			t.Fatalf("returned %v before %d starts met", err, initialOSDStarts)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d starts did not meet", initialOSDStarts)
+		}
+		synctest.Wait()
+		close(release)
+		if err := <-done; !errors.Is(err, refused) {
+			t.Fatalf("got %v", err)
+		}
+		daemons := runner.daemons()
+		if further != 0 || len(daemons) != initialOSDStarts || cluster.fleet.osdHandles.count() != 6 {
+			t.Fatalf("created %d containers (%d after the failure) for %d registered OSDs", len(daemons), further, cluster.fleet.osdHandles.count())
+		}
+		for id := range 6 {
+			if (daemons[id] != nil) != (cluster.fleet.osdHandles.get(id).Container != nil) {
+				t.Fatalf("osd.%d ownership does not match its container", id)
+			}
+		}
+		if err := cluster.Terminate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for id, daemon := range daemons {
+			if daemon.terminations != 1 {
+				t.Fatalf("osd.%d terminated %d times", id, daemon.terminations)
+			}
+		}
+	})
 }
 
 func TestInitialOSDStartsAreBounded(t *testing.T) {
-	cluster, _, runner := newInitialOSDCluster(options{osds: 7})
-	// The first starts wait for each other: a bound above initialOSDStarts
-	// lets a further start join them, and one below it never releases them.
-	arrive := initialOSDBarrier(initialOSDStarts)
-	var mu sync.Mutex
-	entered := 0
-	runner.gate = func(context.Context, int) {
-		mu.Lock()
-		entered++
-		first := entered <= initialOSDStarts
-		mu.Unlock()
-		if first {
-			arrive()
-			time.Sleep(20 * time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		cluster, _, runner := newInitialOSDCluster(options{osds: 7})
+		var entered atomic.Int32
+		release := make(chan struct{})
+		runner.gate = func(context.Context, int) {
+			entered.Add(1)
+			<-release
 		}
-	}
-	if err := cluster.startInitialOSDs(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if runner.maxRun != initialOSDStarts || len(runner.daemons()) != 7 {
-		t.Fatalf("%d concurrent starts of %d, want at most %d", runner.maxRun, len(runner.daemons()), initialOSDStarts)
-	}
+		done := make(chan error, 1)
+		go func() { done <- cluster.startInitialOSDs(t.Context()) }()
+		// Every start that the bound admits is now held in the gate.
+		synctest.Wait()
+		if n := entered.Load(); n != initialOSDStarts {
+			t.Errorf("%d concurrent starts, want %d", n, initialOSDStarts)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if runner.maxRun != initialOSDStarts || len(runner.daemons()) != 7 {
+			t.Fatalf("%d concurrent starts of %d, want at most %d", runner.maxRun, len(runner.daemons()), initialOSDStarts)
+		}
+	})
 }
 
 func TestInitialOSDCancellationStartsNoFurtherOSD(t *testing.T) {

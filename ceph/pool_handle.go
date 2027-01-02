@@ -436,9 +436,6 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	if err := session.checkFSID(ctx); err != nil {
 		return placementBracket{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return placementBracket{}, err
-	}
 	return placementBracket{session.fsid, before, after, beforeEpoch, afterEpoch}, nil
 }
 

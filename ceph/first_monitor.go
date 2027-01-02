@@ -137,8 +137,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 	} else {
 		monEnv := c.settings.monitorPortEnvironment(ports)
 		monEnv["CEPH_PUBLIC_ADDRESS"] = c.settings.publicAddress
-		moduleOpts = append(moduleOpts, hostContainerCustomizer(c.settings.publicAddress), testcontainers.WithNoStart(),
-			testcontainers.WithEnv(monEnv))
+		moduleOpts = append(moduleOpts, testcontainers.WithEnv(monEnv))
 	}
 	moduleOpts = append(moduleOpts, opts...)
 	if env := c.settings.messengerEnvironment(); env != nil {
@@ -149,6 +148,8 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 	}
 	moduleOpts = append(moduleOpts, c.clockFiles("a", false)...)
 	if ports != nil {
+		// Last, because the options above, also the caller's, must not bring
+		// back bridge networking or published ports.
 		moduleOpts = append(moduleOpts, hostContainerCustomizer(c.settings.publicAddress), testcontainers.WithNoStart())
 	}
 	return append(moduleOpts, c.quorumMember("mon.a"))

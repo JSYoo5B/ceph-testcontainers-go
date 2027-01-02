@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
@@ -280,7 +281,7 @@ func TestPauseQueuedTopologyAndHandleDeadlines(t *testing.T) {
 	c := pauseCluster()
 	view := testhelper.TestState(c)
 	// The public call must return before opening a Docker connection.
-	assertContextLockQueued(t, view.Mutex, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, view.Mutex, func(ctx context.Context) error {
 		_, err := Pause(ctx, c, pauseTestContainer{id: "osd"})
 		return err
 	})
@@ -291,14 +292,14 @@ func TestPauseQueuedTopologyAndHandleDeadlines(t *testing.T) {
 	}
 	// Overlap takes the handle gate under the cluster gate, retaining the
 	// original handle even when waiting for its completion state expires.
-	assertContextLockQueued(t, &pause.mu, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, &pause.mu, func(ctx context.Context) error {
 		previous, err := pauseWithDocker(ctx, c, d)
 		if previous != pause {
 			t.Error("queued overlap lost the original pause")
 		}
 		return err
 	})
-	assertContextLockQueued(t, &pause.mu, pause.Resume)
+	clustertest.AssertContextLockQueued(t, &pause.mu, pause.Resume)
 	if d.thaws != 0 || d.close != 0 || !d.state.Paused {
 		t.Fatal("queued resume changed Docker or ownership")
 	}

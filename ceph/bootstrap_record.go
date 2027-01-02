@@ -131,10 +131,10 @@ func (r *bootstrapRecord) connection(ctx context.Context) (config, keyring []byt
 	return bytes.Clone(r.config), bytes.Clone(r.keyring), len(r.config) != 0 && len(r.keyring) != 0, nil
 }
 
-// diagnosticKeyring returns a copy of the keyring without ever blocking past
-// ctx, polling the read lock the way the diagnostics snapshot does.
+// diagnosticKeyring returns a copy of the keyring, waiting for the read lock no
+// longer than ctx allows.
 func (r *bootstrapRecord) diagnosticKeyring(ctx context.Context) ([]byte, error) {
-	if err := diagnosticLock(ctx, r.mu.TryRLock); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &r.mu); err != nil {
 		return nil, err
 	}
 	defer r.mu.RUnlock()

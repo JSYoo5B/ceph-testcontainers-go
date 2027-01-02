@@ -268,38 +268,15 @@ func TestHealthDetailsCancellationAtEveryQuery(t *testing.T) {
 	}
 }
 
-type healthDetailsFinalContext struct {
-	context.Context
-	cancel   context.CancelFunc
-	armed    bool
-	checks   int
-	cancelAt int
-}
-
-func (ctx *healthDetailsFinalContext) Err() error {
-	if ctx.armed {
-		ctx.checks++
-		if ctx.checks == ctx.cancelAt {
-			ctx.cancel()
-		}
-	}
-	return ctx.Context.Err()
-}
-
+// The context ends once the last reply has been read, so only the check after
+// that read can refuse the snapshot.
 func TestHealthDetailsChecksContextAfterFinalIdentity(t *testing.T) {
 	cluster, ctr := newHealthDetailsFixture()
-	base, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	ctx := &healthDetailsFinalContext{Context: base, cancel: cancel, cancelAt: 3}
-	ctr.hook = func(_ context.Context, call int) error {
-		if call == 3 {
-			ctx.armed = true
-		}
-		return nil
-	}
-	err := assertHealthDetailsFailure(t, cluster, ctx)
-	if !errors.Is(err, context.Canceled) || len(ctr.calls) != 3 || ctx.checks != 3 {
-		t.Fatalf("last admission guard missing: %v calls=%v checks=%d", err, ctr.calls, ctx.checks)
+	ctr.readers[3] = monitorQuorumCancelOnEOFReader{Reader: healthDetailsFixtureStream(ctr.outputs[2]), cancel: cancel}
+	if err := assertHealthDetailsFailure(t, cluster, ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a context that ended with the last reply was ignored: %v", err)
 	}
 }
 
@@ -307,19 +284,12 @@ func TestHealthDetailsRetainsCancellationDuringFSIDRejection(t *testing.T) {
 	for _, call := range []int{1, 3} {
 		t.Run(fmt.Sprintf("identity-query-%d", call), func(t *testing.T) {
 			cluster, ctr := newHealthDetailsFixture()
-			ctr.outputs[call-1] = "SECRET_INVALID_FSID"
-			base, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ctx := &healthDetailsFinalContext{Context: base, cancel: cancel, cancelAt: 2}
-			ctr.hook = func(_ context.Context, current int) error {
-				if current == call {
-					ctx.armed = true
-				}
-				return nil
-			}
+			ctr.readers[call] = monitorQuorumCancelOnEOFReader{Reader: healthDetailsFixtureStream("SECRET_INVALID_FSID"), cancel: cancel}
 			err := assertHealthDetailsFailure(t, cluster, ctx)
-			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "SECRET_INVALID_FSID") || len(ctr.calls) != call || ctx.checks != 2 {
-				t.Fatalf("identity rejection lost cancellation or exposed output: %v calls=%v checks=%d", err, ctr.calls, ctx.checks)
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "SECRET_INVALID_FSID") {
+				t.Fatalf("identity rejection lost cancellation or exposed output: %v", err)
 			}
 		})
 	}

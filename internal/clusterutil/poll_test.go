@@ -1,4 +1,4 @@
-package clusterutil
+package clusterutil_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 func TestPollRejectsCanceledObservation(t *testing.T) {
@@ -19,7 +20,7 @@ func TestPollRejectsCanceledObservation(t *testing.T) {
 			}
 			calls := 0
 			cause := errors.New("last native observation failed")
-			err := Poll(ctx, func() (bool, error) {
+			err := clusterutil.Poll(ctx, func() (bool, error) {
 				calls++
 				cancel()
 				if phase == "after-error" {
@@ -50,7 +51,7 @@ func TestPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 		defer cancel()
 		first, latest := errors.New("first failure"), errors.New("latest failure")
 		calls := 0
-		err := Poll(ctx, func() (bool, error) {
+		err := clusterutil.Poll(ctx, func() (bool, error) {
 			calls++
 			if calls == 1 {
 				return false, first
@@ -69,7 +70,7 @@ func TestPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 		ctx := clustertest.NewSignalDeadline(t.Context())
 		cause := errors.New("native observation before timeout")
 		calls := 0
-		err := Poll(ctx, func() (bool, error) { calls++; ctx.Expire(); return false, cause })
+		err := clusterutil.Poll(ctx, func() (bool, error) { calls++; ctx.Expire(); return false, cause })
 		if err == nil || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) || calls != 1 {
 			t.Fatalf("deadline lost prior observation: %v calls=%d", err, calls)
 		}
@@ -80,7 +81,7 @@ func TestPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 		ctx := clustertest.NewSignalDeadline(t.Context())
 		cause, interrupted := errors.New("native observation before timeout"), errors.New("interrupted check")
 		calls := 0
-		err := Poll(ctx, func() (bool, error) {
+		err := clusterutil.Poll(ctx, func() (bool, error) {
 			calls++
 			if calls == 1 {
 				return false, cause
@@ -96,7 +97,7 @@ func TestPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 		ctx := clustertest.NewSignalDeadline(t.Context())
 		interrupted := errors.New("interrupted check")
 		calls := 0
-		err := Poll(ctx, func() (bool, error) {
+		err := clusterutil.Poll(ctx, func() (bool, error) {
 			calls++
 			ctx.Expire()
 			return false, errors.Join(interrupted, ctx.Err())
@@ -109,7 +110,7 @@ func TestPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
 		calls := 0
-		err := Poll(ctx, func() (bool, error) {
+		err := clusterutil.Poll(ctx, func() (bool, error) {
 			calls++
 			if calls == 1 {
 				return false, errors.New("transient")

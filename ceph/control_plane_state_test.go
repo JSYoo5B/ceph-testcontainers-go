@@ -247,7 +247,7 @@ var controlPlaneMethods = map[string][]string{
 	"current":           {".mu.RLock", ".mu.RUnlock"},
 	"currentContext":    {"clusterutil.RLockMutex", ".mu.RUnlock"},
 	"owns":              {".currentContext", "*.GetContainerID"},
-	"diagnosticHandles": {"diagnosticLock", ".mu.RUnlock"},
+	"diagnosticHandles": {"clusterutil.RLockMutex", ".mu.RUnlock"},
 	"ensure":            {".current", ".terminate", "testcontainers.StopTimeout", "(func value)", ".publish"},
 	"publish":           {".mu.Lock", ".mu.Unlock"},
 	"terminate":         {".mu.Lock", ".mu.Unlock", "*.Terminate", "onlyMissingHostResource"},

@@ -90,8 +90,8 @@ var runDirCallers = map[string]stateCaller{
 	"execTarget":             {"holds", []string{"shared"}},
 	"incarnationLocked":      {"holds", nil},
 	"generationLocked":       {"holds", nil},
-	"generation":             {"takes", nil},
-	"set":                    {"takes", nil},
+	"Generation":             {"takes", nil},
+	"Set":                    {"takes", nil},
 	"terminate":              {"takes", []string{"release"}},
 }
 

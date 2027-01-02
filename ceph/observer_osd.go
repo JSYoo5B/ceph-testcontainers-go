@@ -107,3 +107,23 @@ func (c *Container) ownedOSDSample(ctx context.Context) (osdPolicySnapshot, map[
 	}
 	return s.dump, s.owned, nil
 }
+
+func readOSDPolicyDump(ctx context.Context, run cliQuery) (osdPolicySnapshot, error) {
+	data, err := run(ctx, "osd", "dump", "--format", "json")
+	if err != nil {
+		return osdPolicySnapshot{osds: make(map[int]OSDState)}, err
+	}
+	return decodeOSDPolicyDump(data)
+}
+
+func readOSDFlags(ctx context.Context, run cliQuery) ([]OSDFlag, error) {
+	dump, err := readOSDPolicyDump(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	flags := make([]OSDFlag, len(dump.flags))
+	for i, flag := range dump.flags {
+		flags[i] = OSDFlag(flag)
+	}
+	return flags, nil
+}

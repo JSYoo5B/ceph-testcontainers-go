@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -57,43 +58,93 @@ func GateRelease(t testing.TB, unlock func(), try func() bool, releaseProbe func
 	})
 }
 
-// AssertContextLockQueued holds mutex and checks that operation returns its
-// own short deadline without taking or releasing the busy gate, and that no
-// goroutine it started still waits to take the gate once it is free.
+// lockQueueLimit ends a check of AssertContextLockQueued that hangs. A correct
+// operation takes far less, also on a busy runner.
+const lockQueueLimit = 5 * time.Second
+
+// errQueuedDeadline is the error of a queuedDeadline. It matches
+// context.DeadlineExceeded, and tells the caller's deadline apart from a
+// timeout that the operation set itself.
+var errQueuedDeadline error = queuedDeadlineError{}
+
+type queuedDeadlineError struct{}
+
+func (queuedDeadlineError) Error() string        { return "the caller's deadline passed while queued" }
+func (queuedDeadlineError) Is(target error) bool { return target == context.DeadlineExceeded }
+
+// queuedDeadline is a SignalDeadline that reports errQueuedDeadline, as do the
+// contexts derived from it.
+type queuedDeadline struct{ *SignalDeadline }
+
+func (d queuedDeadline) Err() error {
+	if d.SignalDeadline.Err() != nil {
+		return errQueuedDeadline
+	}
+	return nil
+}
+
+// AssertContextLockQueued holds mutex and checks that operation queues for it
+// in clusterutil.LockMutex, returns the error of its caller's deadline once
+// that passes, without taking or releasing the busy gate, and leaves no waiter
+// behind. An operation that waits in a plain Lock, or that ends only by a
+// timeout of its own, fails.
+//
+// Do not call it in a synctest bubble: an operation that waits in a plain Lock
+// would stop the fake clock instead of failing.
 //
 //testdouble:shared-assertion
 func AssertContextLockQueued(t testing.TB, mutex *sync.Mutex, operation func(context.Context) error) {
 	t.Helper()
+	assertContextLockQueued(t, mutex, lockQueueLimit, operation)
+}
+
+func assertContextLockQueued(t testing.TB, mutex *sync.Mutex, limit time.Duration, operation func(context.Context) error) {
+	t.Helper()
 	mutex.Lock()
 	release := GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
 	defer release()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
+	ctx := queuedDeadline{NewSignalDeadline(t.Context())}
+	// An operation that fails the check is released and joined, so that it
+	// does not run on into the next test.
 	result := make(chan error, 1)
-	go func() { result <- operation(ctx) }()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("queued operation returned %v; want caller deadline", err)
-		}
-	case <-time.After(500 * time.Millisecond):
+	fail := func(format string, args ...any) {
+		t.Helper()
+		ctx.Expire()
 		release()
-		// Join the released operation before failing; its result is not
-		// the subject of this failure.
 		select {
 		case _ = <-result:
-		case <-time.After(time.Second):
+		case <-time.After(limit):
 		}
-		t.Fatal("queued operation ignored its short caller deadline")
+		t.Fatalf(format, args...)
+	}
+	go func() { result <- operation(ctx) }()
+	for until := time.Now().Add(limit); clusterutil.LockWaiters(mutex) != 1; time.Sleep(time.Millisecond) {
+		select {
+		case err := <-result:
+			t.Fatalf("the operation returned %v before it queued for the busy gate", err)
+		default:
+		}
+		if time.Now().After(until) {
+			fail("the operation did not queue for the busy gate in clusterutil.LockMutex")
+		}
+	}
+	ctx.Expire()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errQueuedDeadline) {
+			t.Fatalf("queued operation returned %v; want caller deadline", err)
+		}
+	case <-time.After(limit):
+		fail("queued operation ignored its caller's deadline")
+	}
+	if n := clusterutil.LockWaiters(mutex); n != 0 {
+		t.Fatalf("the canceled operation left %d waiters for the gate", n)
 	}
 	release()
-	// A waiter left behind would take the free gate within a poll or two.
-	for deadline := time.Now().Add(50 * time.Millisecond); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if !mutex.TryLock() {
-			t.Fatal("a canceled caller left a goroutine that took the free fixture gate")
-		}
-		mutex.Unlock()
+	if !mutex.TryLock() {
+		t.Fatal("a canceled caller left a goroutine that took the free fixture gate")
 	}
+	mutex.Unlock()
 }
 
 // ControlQueryCounter counts control queries that admission must not reach.

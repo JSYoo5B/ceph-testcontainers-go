@@ -80,13 +80,3 @@ func (f *featureClientState) snapshot(ctx context.Context) (testcontainers.Conta
 	defer f.publishMu.RUnlock()
 	return f.client, nil
 }
-
-// diagnosticSnapshot is snapshot for diagnostics, which poll instead of
-// blocking.
-func (f *featureClientState) diagnosticSnapshot(ctx context.Context) (testcontainers.Container, error) {
-	if err := diagnosticLock(ctx, f.publishMu.TryRLock); err != nil {
-		return nil, err
-	}
-	defer f.publishMu.RUnlock()
-	return f.client, nil
-}

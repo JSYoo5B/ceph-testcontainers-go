@@ -127,73 +127,77 @@ func TestManagerWatchBaselineIsBufferedBeforeWatchManagersReturns(t *testing.T) 
 }
 
 func TestManagerWatchUnchangedStateProducesNoEvent(t *testing.T) {
-	source := newMgrWatchSource()
-	w := startTestMgrWatch(t, t.Context(), fastWatch(4), source)
-	daemonWatchNext(t, w)
-	source.awaitReads(t, 5)
-	// An epoch change alone is not a change of the compared fields.
-	source.update(func(*mgrWatchSource) {})
-	source.awaitReads(t, 5)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("%d events for an unchanged map", n)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if rest := daemonWatchDrain(t, w); len(rest) != 0 {
-		t.Fatalf("events after an unchanged map: %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMgrWatchSource()
+		w := startTestMgrWatch(t, t.Context(), fastWatch(4), source)
+		daemonWatchNext(t, w)
+		source.awaitReads(t, 5)
+		// An epoch change alone is not a change of the compared fields.
+		source.update(func(*mgrWatchSource) {})
+		source.awaitReads(t, 5)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("%d events for an unchanged map", n)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if rest := daemonWatchDrain(t, w); len(rest) != 0 {
+			t.Fatalf("events after an unchanged map: %+v", rest)
+		}
+	})
 }
 
 func TestManagerWatchReportsAFailoverInOrder(t *testing.T) {
-	source := newMgrWatchSource()
-	w := startTestMgrWatch(t, t.Context(), fastWatch(8), source)
-	steps := []func(*mgrWatchSource){
-		// The active manager is dropped: no active manager, no services.
-		func(s *mgrWatchSource) {
-			s.sample.status = ManagerStatus{Standbys: []mgrStandby{{Name: "b", GID: 4200}}}
-			s.sample.services = map[string]string{}
-		},
-		// b is promoted but not yet available.
-		func(s *mgrWatchSource) { s.sample.status = ManagerStatus{ActiveName: "b", ActiveGID: 4200} },
-		// b becomes available and advertises its service.
-		func(s *mgrWatchSource) {
-			s.sample.status.Available = true
-			s.sample.services = map[string]string{"prometheus": "http://172.20.0.6:9283/"}
-		},
-		// a restarts as a standby with a new GID.
-		func(s *mgrWatchSource) { s.sample.status.Standbys = []mgrStandby{{Name: "a", GID: 4300}} },
-		// The same name registers again with another GID.
-		func(s *mgrWatchSource) { s.sample.status.Standbys = []mgrStandby{{Name: "a", GID: 4400}} },
-	}
-	for _, step := range steps {
-		source.update(step)
-		source.awaitReads(t, 3)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	events := daemonWatchDrain(t, w)
-	if len(events) != 6 {
-		t.Fatalf("events = %+v", events)
-	}
-	for i, event := range events {
-		if event.Sequence != uint64(i+1) || (i > 0 && (event.Kind != WatchChanged || event.Status.Epoch <= events[i-1].Status.Epoch)) {
-			t.Fatalf("event %d = %+v", i, event)
+	synctest.Test(t, func(t *testing.T) {
+		source := newMgrWatchSource()
+		w := startTestMgrWatch(t, t.Context(), fastWatch(8), source)
+		steps := []func(*mgrWatchSource){
+			// The active manager is dropped: no active manager, no services.
+			func(s *mgrWatchSource) {
+				s.sample.status = ManagerStatus{Standbys: []mgrStandby{{Name: "b", GID: 4200}}}
+				s.sample.services = map[string]string{}
+			},
+			// b is promoted but not yet available.
+			func(s *mgrWatchSource) { s.sample.status = ManagerStatus{ActiveName: "b", ActiveGID: 4200} },
+			// b becomes available and advertises its service.
+			func(s *mgrWatchSource) {
+				s.sample.status.Available = true
+				s.sample.services = map[string]string{"prometheus": "http://172.20.0.6:9283/"}
+			},
+			// a restarts as a standby with a new GID.
+			func(s *mgrWatchSource) { s.sample.status.Standbys = []mgrStandby{{Name: "a", GID: 4300}} },
+			// The same name registers again with another GID.
+			func(s *mgrWatchSource) { s.sample.status.Standbys = []mgrStandby{{Name: "a", GID: 4400}} },
 		}
-	}
-	if e := events[1]; e.Status.Available || e.Status.ActiveName != "" || e.Status.ActiveGID != 0 || len(e.Services) != 0 || e.Err != nil {
-		t.Fatalf("a map without an active manager is a successful observation: %+v", e)
-	}
-	if e := events[2]; e.Status.Available || e.Status.ActiveName != "b" || e.Status.ActiveGID != 4200 {
-		t.Fatalf("promotion = %+v", e)
-	}
-	if e := events[3]; !e.Status.Available || e.Services["prometheus"] != "http://172.20.0.6:9283/" {
-		t.Fatalf("availability and service = %+v", e)
-	}
-	if e := events[5]; e.Status.Standbys[0] != (mgrStandby{Name: "a", GID: 4400}) || events[4].Status.Standbys[0].GID != 4300 {
-		t.Fatalf("same name with a new GID = %+v after %+v", e, events[4])
-	}
+		for _, step := range steps {
+			source.update(step)
+			source.awaitReads(t, 3)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		events := daemonWatchDrain(t, w)
+		if len(events) != 6 {
+			t.Fatalf("events = %+v", events)
+		}
+		for i, event := range events {
+			if event.Sequence != uint64(i+1) || (i > 0 && (event.Kind != WatchChanged || event.Status.Epoch <= events[i-1].Status.Epoch)) {
+				t.Fatalf("event %d = %+v", i, event)
+			}
+		}
+		if e := events[1]; e.Status.Available || e.Status.ActiveName != "" || e.Status.ActiveGID != 0 || len(e.Services) != 0 || e.Err != nil {
+			t.Fatalf("a map without an active manager is a successful observation: %+v", e)
+		}
+		if e := events[2]; e.Status.Available || e.Status.ActiveName != "b" || e.Status.ActiveGID != 4200 {
+			t.Fatalf("promotion = %+v", e)
+		}
+		if e := events[3]; !e.Status.Available || e.Services["prometheus"] != "http://172.20.0.6:9283/" {
+			t.Fatalf("availability and service = %+v", e)
+		}
+		if e := events[5]; e.Status.Standbys[0] != (mgrStandby{Name: "a", GID: 4400}) || events[4].Status.Standbys[0].GID != 4300 {
+			t.Fatalf("same name with a new GID = %+v after %+v", e, events[4])
+		}
+	})
 }
 
 func TestManagerWatchFailedBaselineStartsNothing(t *testing.T) {
@@ -280,18 +284,20 @@ func TestManagerWatchTerminationEndsTheWatch(t *testing.T) {
 }
 
 func TestManagerWatchStalledConsumerOverflows(t *testing.T) {
-	source := newMgrWatchSource()
-	w := startTestMgrWatch(t, t.Context(), fastWatch(2), source)
-	source.update(func(s *mgrWatchSource) { s.sample.status.Available = false })
-	source.awaitReads(t, 2)
-	source.update(func(s *mgrWatchSource) { s.sample.status.Available = true })
-	daemonWatchEnded(t, w.stream.Done())
-	if err := w.Stop(); !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch managers: event 3 (changed)") {
-		t.Fatalf("Stop = %v", err)
-	}
-	if rest := daemonWatchDrain(t, w); len(rest) != 2 || rest[1].Status.Available {
-		t.Fatalf("the buffered events before the overflow = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMgrWatchSource()
+		w := startTestMgrWatch(t, t.Context(), fastWatch(2), source)
+		source.update(func(s *mgrWatchSource) { s.sample.status.Available = false })
+		source.awaitReads(t, 2)
+		source.update(func(s *mgrWatchSource) { s.sample.status.Available = true })
+		daemonWatchEnded(t, w.stream.Done())
+		if err := w.Stop(); !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch managers: event 3 (changed)") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if rest := daemonWatchDrain(t, w); len(rest) != 2 || rest[1].Status.Available {
+			t.Fatalf("the buffered events before the overflow = %+v", rest)
+		}
+	})
 }
 
 func TestManagerWatchStopAndContextEndDuringQuery(t *testing.T) {
@@ -322,27 +328,29 @@ func TestManagerWatchStopAndContextEndDuringQuery(t *testing.T) {
 }
 
 func TestManagerWatchSnapshotsAreIndependent(t *testing.T) {
-	source := newMgrWatchSource()
-	w := startTestMgrWatch(t, t.Context(), fastWatch(8), source)
-	baseline := daemonWatchNext(t, w)
-	baseline.Status.Standbys[0].GID = 1
-	baseline.Services["prometheus"] = "edited"
-	baseline.Services["extra"] = "edited"
-	source.awaitReads(t, 3)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("a consumer edit produced %d events", n)
-	}
-	source.update(func(s *mgrWatchSource) { s.sample.status.Available = false })
-	first := daemonWatchNext(t, w)
-	source.update(func(s *mgrWatchSource) { s.sample.status.Available = true })
-	second := daemonWatchNext(t, w)
-	if first.Status.Standbys[0].GID != 4200 || first.Services["prometheus"] != "http://172.20.0.5:9283/" || len(first.Services) != 1 {
-		t.Fatalf("first change = %+v", first)
-	}
-	first.Services["prometheus"] = "edited again"
-	if &first.Status.Standbys[0] == &second.Status.Standbys[0] || second.Services["prometheus"] != "http://172.20.0.5:9283/" {
-		t.Fatalf("a later poll shares a delivered snapshot: %+v then %+v", first, second)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMgrWatchSource()
+		w := startTestMgrWatch(t, t.Context(), fastWatch(8), source)
+		baseline := daemonWatchNext(t, w)
+		baseline.Status.Standbys[0].GID = 1
+		baseline.Services["prometheus"] = "edited"
+		baseline.Services["extra"] = "edited"
+		source.awaitReads(t, 3)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("a consumer edit produced %d events", n)
+		}
+		source.update(func(s *mgrWatchSource) { s.sample.status.Available = false })
+		first := daemonWatchNext(t, w)
+		source.update(func(s *mgrWatchSource) { s.sample.status.Available = true })
+		second := daemonWatchNext(t, w)
+		if first.Status.Standbys[0].GID != 4200 || first.Services["prometheus"] != "http://172.20.0.5:9283/" || len(first.Services) != 1 {
+			t.Fatalf("first change = %+v", first)
+		}
+		first.Services["prometheus"] = "edited again"
+		if &first.Status.Standbys[0] == &second.Status.Standbys[0] || second.Services["prometheus"] != "http://172.20.0.5:9283/" {
+			t.Fatalf("a later poll shares a delivered snapshot: %+v then %+v", first, second)
+		}
+	})
 }
 
 func TestManagerWatchConfigValidation(t *testing.T) {

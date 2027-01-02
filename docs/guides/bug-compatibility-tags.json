@@ -66,8 +66,8 @@
       "tracker": "https://tracker.ceph.com/issues/55304",
       "status": "supported",
       "sources": [
-        "ceph/manager_pool.go",
-        "ceph/manager_pool_ceph_bug_55304.go",
+        "ceph/mgr_pool.go",
+        "ceph/mgr_pool_ceph_bug_55304.go",
         "internal/integration/harness/manager_database_ordinary.go",
         "internal/integration/harness/manager_database_ceph_bug_55304.go"
       ]

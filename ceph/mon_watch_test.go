@@ -192,71 +192,75 @@ func TestMonitorWatchBaselineIsBufferedBeforeWatchMonitorsReturns(t *testing.T) 
 }
 
 func TestMonitorWatchUnchangedStateProducesNoEvent(t *testing.T) {
-	source := newMonWatchSource()
-	w := startTestMonWatch(t, t.Context(), fastWatch(4), source)
-	daemonWatchNext(t, w)
-	source.awaitReads(t, 5)
-	// Epochs alone are not compared fields.
-	source.update(func(s *monWatchSource) { s.sample.status.MonMapEpoch++ })
-	source.awaitReads(t, 5)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("%d events for an unchanged quorum", n)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if rest := daemonWatchDrain(t, w); len(rest) != 0 {
-		t.Fatalf("events after an unchanged quorum: %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMonWatchSource()
+		w := startTestMonWatch(t, t.Context(), fastWatch(4), source)
+		daemonWatchNext(t, w)
+		source.awaitReads(t, 5)
+		// Epochs alone are not compared fields.
+		source.update(func(s *monWatchSource) { s.sample.status.MonMapEpoch++ })
+		source.awaitReads(t, 5)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("%d events for an unchanged quorum", n)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if rest := daemonWatchDrain(t, w); len(rest) != 0 {
+			t.Fatalf("events after an unchanged quorum: %+v", rest)
+		}
+	})
 }
 
 func TestMonitorWatchReportsQuorumMembershipAndLeaderChangesInOrder(t *testing.T) {
-	source := newMonWatchSource()
-	w := startTestMonWatch(t, t.Context(), fastWatch(8), source)
-	steps := []func(*monWatchSource){
-		// c stops: it stays a member and leaves the quorum.
-		func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} },
-		// A new election makes b the leader.
-		func(s *monWatchSource) { s.sample.status.Leader = "b" },
-		// d joins, c is removed.
-		func(s *monWatchSource) {
-			s.sample.status.MonMapEpoch += 2
-			s.sample.monmap = monWatchMembers("a", "b", "d")
-			s.sample.quorum = []string{"a", "b", "d"}
-		},
-		// d moves to another address.
-		func(s *monWatchSource) {
-			s.sample.monmap[2].Addrs = []EntityAddress{{Type: "v2", Addr: "172.20.0.9:3300"}}
-		},
-	}
-	for _, step := range steps {
-		source.update(step)
-		source.awaitReads(t, 3)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	events := daemonWatchDrain(t, w)
-	if len(events) != 5 {
-		t.Fatalf("events = %+v", events)
-	}
-	for i, event := range events {
-		if event.Sequence != uint64(i+1) || (i > 0 && event.Kind != WatchChanged) {
-			t.Fatalf("event %d = %+v", i, event)
+	synctest.Test(t, func(t *testing.T) {
+		source := newMonWatchSource()
+		w := startTestMonWatch(t, t.Context(), fastWatch(8), source)
+		steps := []func(*monWatchSource){
+			// c stops: it stays a member and leaves the quorum.
+			func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} },
+			// A new election makes b the leader.
+			func(s *monWatchSource) { s.sample.status.Leader = "b" },
+			// d joins, c is removed.
+			func(s *monWatchSource) {
+				s.sample.status.MonMapEpoch += 2
+				s.sample.monmap = monWatchMembers("a", "b", "d")
+				s.sample.quorum = []string{"a", "b", "d"}
+			},
+			// d moves to another address.
+			func(s *monWatchSource) {
+				s.sample.monmap[2].Addrs = []EntityAddress{{Type: "v2", Addr: "172.20.0.9:3300"}}
+			},
 		}
-	}
-	if q := events[1]; len(q.Members) != 3 || q.Members[2].Name != "c" || !slices.Equal(q.Quorum, []string{"a", "b"}) || q.Leader != "a" {
-		t.Fatalf("quorum loss of a member = %+v", q)
-	}
-	if l := events[2]; l.Leader != "b" || l.ElectionEpoch <= events[1].ElectionEpoch {
-		t.Fatalf("leader change = %+v", l)
-	}
-	if m := events[3]; m.Members[2].Name != "d" || m.MonMapEpoch != 5 || !slices.Equal(m.Quorum, []string{"a", "b", "d"}) {
-		t.Fatalf("membership change = %+v", m)
-	}
-	if a := events[4]; a.Members[2].Addrs[0].Addr != "172.20.0.9:3300" {
-		t.Fatalf("address change = %+v", a)
-	}
+		for _, step := range steps {
+			source.update(step)
+			source.awaitReads(t, 3)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		events := daemonWatchDrain(t, w)
+		if len(events) != 5 {
+			t.Fatalf("events = %+v", events)
+		}
+		for i, event := range events {
+			if event.Sequence != uint64(i+1) || (i > 0 && event.Kind != WatchChanged) {
+				t.Fatalf("event %d = %+v", i, event)
+			}
+		}
+		if q := events[1]; len(q.Members) != 3 || q.Members[2].Name != "c" || !slices.Equal(q.Quorum, []string{"a", "b"}) || q.Leader != "a" {
+			t.Fatalf("quorum loss of a member = %+v", q)
+		}
+		if l := events[2]; l.Leader != "b" || l.ElectionEpoch <= events[1].ElectionEpoch {
+			t.Fatalf("leader change = %+v", l)
+		}
+		if m := events[3]; m.Members[2].Name != "d" || m.MonMapEpoch != 5 || !slices.Equal(m.Quorum, []string{"a", "b", "d"}) {
+			t.Fatalf("membership change = %+v", m)
+		}
+		if a := events[4]; a.Members[2].Addrs[0].Addr != "172.20.0.9:3300" {
+			t.Fatalf("address change = %+v", a)
+		}
+	})
 }
 
 func TestMonitorWatchFailedBaselineStartsNothing(t *testing.T) {
@@ -283,34 +287,36 @@ func TestMonitorWatchFailedBaselineStartsNothing(t *testing.T) {
 }
 
 func TestMonitorWatchUnreachableQuorumIsAGapThenResumed(t *testing.T) {
-	source := newMonWatchSource()
-	w := startTestMonWatch(t, t.Context(), fastWatch(64), source)
-	baseline := daemonWatchNext(t, w)
-	// Without a majority the bounded query times out: a gap, not an empty
-	// quorum.
-	source.update(func(s *monWatchSource) { s.block = true })
-	gap := daemonWatchNext(t, w)
-	if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) || gap.Members != nil || gap.Quorum != nil || gap.Leader != "" || gap.MonMapEpoch != 0 {
-		t.Fatalf("gap = %+v", gap)
-	}
-	source.update(func(s *monWatchSource) { s.block = false })
-	var resumed MonitorWatchEvent
-	for resumed = daemonWatchNext(t, w); resumed.Kind == WatchGap; resumed = daemonWatchNext(t, w) {
-	}
-	if resumed.Kind != WatchResumed || resumed.Err != nil || !reflect.DeepEqual(resumed.Members, baseline.Members) || !slices.Equal(resumed.Quorum, baseline.Quorum) {
-		t.Fatalf("resumed = %+v (an unchanged quorum after a gap is still reported)", resumed)
-	}
-	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "c"} })
-	changed := daemonWatchNext(t, w)
-	if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
-		t.Fatalf("changed = %+v", changed)
-	}
-	for _, e := range []MonitorWatchEvent{baseline, gap, resumed, changed} {
-		requireWatchPayload(t, e.Kind, e.Payload, e.Status)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMonWatchSource()
+		w := startTestMonWatch(t, t.Context(), fastWatch(64), source)
+		baseline := daemonWatchNext(t, w)
+		// Without a majority the bounded query times out: a gap, not an empty
+		// quorum.
+		source.update(func(s *monWatchSource) { s.block = true })
+		gap := daemonWatchNext(t, w)
+		if gap.Kind != WatchGap || !errors.Is(gap.Err, context.DeadlineExceeded) || gap.Members != nil || gap.Quorum != nil || gap.Leader != "" || gap.MonMapEpoch != 0 {
+			t.Fatalf("gap = %+v", gap)
+		}
+		source.update(func(s *monWatchSource) { s.block = false })
+		var resumed MonitorWatchEvent
+		for resumed = daemonWatchNext(t, w); resumed.Kind == WatchGap; resumed = daemonWatchNext(t, w) {
+		}
+		if resumed.Kind != WatchResumed || resumed.Err != nil || !reflect.DeepEqual(resumed.Members, baseline.Members) || !slices.Equal(resumed.Quorum, baseline.Quorum) {
+			t.Fatalf("resumed = %+v (an unchanged quorum after a gap is still reported)", resumed)
+		}
+		source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "c"} })
+		changed := daemonWatchNext(t, w)
+		if changed.Kind != WatchChanged || changed.Sequence != resumed.Sequence+1 {
+			t.Fatalf("changed = %+v", changed)
+		}
+		for _, e := range []MonitorWatchEvent{baseline, gap, resumed, changed} {
+			requireWatchPayload(t, e.Kind, e.Payload, e.Status)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestMonitorWatchMalformedFSIDIsAGap(t *testing.T) {
@@ -359,19 +365,21 @@ func TestMonitorWatchTerminationEndsTheWatch(t *testing.T) {
 }
 
 func TestMonitorWatchStalledConsumerOverflows(t *testing.T) {
-	source := newMonWatchSource()
-	w := startTestMonWatch(t, t.Context(), fastWatch(2), source)
-	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} })
-	source.awaitReads(t, 2)
-	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b", "c"} })
-	daemonWatchEnded(t, w.stream.Done())
-	err := w.Stop()
-	if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch monitors: event 3 (changed)") {
-		t.Fatalf("Stop = %v", err)
-	}
-	if rest := daemonWatchDrain(t, w); len(rest) != 2 || rest[1].Sequence != 2 || len(rest[1].Quorum) != 2 {
-		t.Fatalf("the buffered events before the overflow = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMonWatchSource()
+		w := startTestMonWatch(t, t.Context(), fastWatch(2), source)
+		source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} })
+		source.awaitReads(t, 2)
+		source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b", "c"} })
+		daemonWatchEnded(t, w.stream.Done())
+		err := w.Stop()
+		if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch monitors: event 3 (changed)") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if rest := daemonWatchDrain(t, w); len(rest) != 2 || rest[1].Sequence != 2 || len(rest[1].Quorum) != 2 {
+			t.Fatalf("the buffered events before the overflow = %+v", rest)
+		}
+	})
 }
 
 func TestMonitorWatchStopAndContextEndDuringQuery(t *testing.T) {
@@ -401,26 +409,28 @@ func TestMonitorWatchStopAndContextEndDuringQuery(t *testing.T) {
 }
 
 func TestMonitorWatchSnapshotsAreIndependent(t *testing.T) {
-	source := newMonWatchSource()
-	w := startTestMonWatch(t, t.Context(), fastWatch(8), source)
-	baseline := daemonWatchNext(t, w)
-	baseline.Members[0].Name = "edited"
-	baseline.Members[1].Addrs[0].Addr = "edited"
-	baseline.Quorum[0] = "edited"
-	source.awaitReads(t, 3)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("a consumer edit produced %d events", n)
-	}
-	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} })
-	first := daemonWatchNext(t, w)
-	source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b", "c"} })
-	second := daemonWatchNext(t, w)
-	if first.Members[0].Name != "a" || first.Members[1].Addrs[0].Addr != "172.20.0.3:3301" || first.Quorum[0] != "a" || len(first.Quorum) != 2 {
-		t.Fatalf("first change = %+v", first)
-	}
-	if &first.Members[1].Addrs[0] == &second.Members[1].Addrs[0] || &first.Quorum[0] == &second.Quorum[0] || len(second.Quorum) != 3 {
-		t.Fatalf("a later poll shares a delivered snapshot: %+v then %+v", first, second)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newMonWatchSource()
+		w := startTestMonWatch(t, t.Context(), fastWatch(8), source)
+		baseline := daemonWatchNext(t, w)
+		baseline.Members[0].Name = "edited"
+		baseline.Members[1].Addrs[0].Addr = "edited"
+		baseline.Quorum[0] = "edited"
+		source.awaitReads(t, 3)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("a consumer edit produced %d events", n)
+		}
+		source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} })
+		first := daemonWatchNext(t, w)
+		source.update(func(s *monWatchSource) { s.sample.quorum = []string{"a", "b", "c"} })
+		second := daemonWatchNext(t, w)
+		if first.Members[0].Name != "a" || first.Members[1].Addrs[0].Addr != "172.20.0.3:3301" || first.Quorum[0] != "a" || len(first.Quorum) != 2 {
+			t.Fatalf("first change = %+v", first)
+		}
+		if &first.Members[1].Addrs[0] == &second.Members[1].Addrs[0] || &first.Quorum[0] == &second.Quorum[0] || len(second.Quorum) != 3 {
+			t.Fatalf("a later poll shares a delivered snapshot: %+v then %+v", first, second)
+		}
+	})
 }
 
 func TestMonitorWatchStopIsSafeConcurrentlyAndOnZeroValue(t *testing.T) {

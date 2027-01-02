@@ -200,7 +200,10 @@ func (t *debugTarget) execTarget(ctx context.Context) (testcontainers.Container,
 	return control, nil
 }
 
-func (t *debugTarget) generation(ctx context.Context) (hookreg.DebugGeneration, error) {
+// Generation reports the target's current incarnation. It takes c.mu for the
+// read. The override package calls this method, Get and Set through an
+// interface.
+func (t *debugTarget) Generation(ctx context.Context) (hookreg.DebugGeneration, error) {
 	if err := t.c.lockTopology(ctx); err != nil {
 		return hookreg.DebugGeneration{}, err
 	}
@@ -208,7 +211,7 @@ func (t *debugTarget) generation(ctx context.Context) (hookreg.DebugGeneration, 
 	return t.generationLocked(ctx)
 }
 
-// generationLocked is generation for a caller that holds c.mu. The
+// generationLocked is Generation for a caller that holds c.mu. The
 // incarnation of a stopped or paused MDS or MGR is not read: it cannot
 // answer.
 func (t *debugTarget) generationLocked(ctx context.Context) (hookreg.DebugGeneration, error) {
@@ -310,7 +313,9 @@ func (t *debugTarget) query(ctx context.Context, args ...string) ([]byte, error)
 	return c.adminSocketCommand(ctx, t.mds, t.daemon, args...)
 }
 
-func (t *debugTarget) get(ctx context.Context, name string) (string, error) {
+// Get reads the daemon's effective level of option name. Only the check of the
+// daemon's ownership holds c.mu; the read itself runs without it.
+func (t *debugTarget) Get(ctx context.Context, name string) (string, error) {
 	out, err := t.query(ctx, "config", "get", name)
 	if err != nil {
 		return "", err
@@ -318,14 +323,17 @@ func (t *debugTarget) get(ctx context.Context, name string) (string, error) {
 	return decodeDebugLevel(out, name)
 }
 
-// set holds c.mu, which the cluster's topology operations hold, from the
+// Set issues the set of option name only while the daemon runs incarnation
+// identity. A refusal reports Changed() and issued nothing.
+//
+// It holds c.mu, which the cluster's topology operations hold, from the
 // generation check until the command has ended, so that the cluster cannot
 // replace the daemon in between. The command is registered as a native
 // invocation of the daemon's container instance, as RunNativeCommand's are,
 // and one whose end is unconfirmed stays registered until settle confirms it:
 // the fence of OSDContainer.Remove and OSDContainer.Detach drains it first or
 // refuses, and Terminate stops it.
-func (t *debugTarget) set(ctx context.Context, identity, name, value string) (func(context.Context) error, error) {
+func (t *debugTarget) Set(ctx context.Context, identity, name, value string) (func(context.Context) error, error) {
 	c := t.c
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, &debugLevelRefusal{err: err}
@@ -363,23 +371,6 @@ func (t *debugTarget) set(ctx context.Context, identity, name, value string) (fu
 		c.native.calls.forget(inv)
 		return nil
 	}, err
-}
-
-// Generation reports the target's current incarnation, for the override
-// package.
-func (t *debugTarget) Generation(ctx context.Context) (hookreg.DebugGeneration, error) {
-	return t.generation(ctx)
-}
-
-// Get reads the daemon's effective level of option name.
-func (t *debugTarget) Get(ctx context.Context, name string) (string, error) {
-	return t.get(ctx, name)
-}
-
-// Set issues the set of option name only while the daemon runs incarnation
-// identity. A refusal reports Changed() and issued nothing.
-func (t *debugTarget) Set(ctx context.Context, identity, name, value string) (func(context.Context) error, error) {
-	return t.set(ctx, identity, name, value)
 }
 
 // decodeDebugLevel reads the reply of config get, {"<name>": "<value>"}.

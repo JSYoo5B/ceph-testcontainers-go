@@ -128,32 +128,34 @@ func TestHealthWatchBaselineIsBufferedBeforeWatchHealthReturns(t *testing.T) {
 }
 
 func TestHealthWatchIgnoresMessagesAndOrder(t *testing.T) {
-	source := newHealthWatchSource()
-	w := startTestHealthWatch(t, t.Context(), fastWatch(4), source)
-	nextOf(t, w)
-	source.awaitReads(t, 3)
-	// Countdown text, rewritten summaries, reordered details and reordered
-	// mutes are not semantic changes.
-	source.update(func(h *HealthSnapshot) {
-		check := h.Checks["OSD_DOWN"]
-		check.Summary, check.Details = "1 osds down (for 25s)", []string{"host b", "osd.1 is down"}
-		h.Checks["OSD_DOWN"] = check
-		check = h.Checks["FUTURE_Code_x"]
-		check.Details = []string{"b", "a"}
-		h.Checks["FUTURE_Code_x"] = check
-		h.Mutes[0], h.Mutes[1] = h.Mutes[1], h.Mutes[0]
-		h.Mutes[0].Summary = "rewritten"
+	synctest.Test(t, func(t *testing.T) {
+		source := newHealthWatchSource()
+		w := startTestHealthWatch(t, t.Context(), fastWatch(4), source)
+		nextOf(t, w)
+		source.awaitReads(t, 3)
+		// Countdown text, rewritten summaries, reordered details and reordered
+		// mutes are not semantic changes.
+		source.update(func(h *HealthSnapshot) {
+			check := h.Checks["OSD_DOWN"]
+			check.Summary, check.Details = "1 osds down (for 25s)", []string{"host b", "osd.1 is down"}
+			h.Checks["OSD_DOWN"] = check
+			check = h.Checks["FUTURE_Code_x"]
+			check.Details = []string{"b", "a"}
+			h.Checks["FUTURE_Code_x"] = check
+			h.Mutes[0], h.Mutes[1] = h.Mutes[1], h.Mutes[0]
+			h.Mutes[0].Summary = "rewritten"
+		})
+		source.awaitReads(t, 5)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("%d events for unchanged health", n)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if rest := closedOf(t, w); len(rest) != 0 {
+			t.Fatalf("events after unchanged health: %+v", rest)
+		}
 	})
-	source.awaitReads(t, 5)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("%d events for unchanged health", n)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if rest := closedOf(t, w); len(rest) != 0 {
-		t.Fatalf("events after unchanged health: %+v", rest)
-	}
 }
 
 func TestHealthWatchReportsCheckAndMuteChanges(t *testing.T) {
@@ -226,24 +228,25 @@ func TestHealthWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 }
 
 func TestHealthWatchStalledConsumerOverflows(t *testing.T) {
-	source := newHealthWatchSource()
-	w := startTestHealthWatch(t, t.Context(), fastWatch(2), source)
-	source.update(func(h *HealthSnapshot) { delete(h.Checks, "OSD_DOWN") })
-	source.awaitReads(t, 2)
-	source.update(func(h *HealthSnapshot) { h.Checks["OSD_DOWN"] = HealthCheck{Severity: "HEALTH_WARN", Count: 1} })
-	awaitEnded(t, w.stream.Done())
-	if err := w.Stop(); !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch health: event 3 (changed)") {
-		t.Fatalf("Stop = %v", err)
-	}
-	if rest := closedOf(t, w); len(rest) != 2 {
-		t.Fatalf("the buffered events before the overflow = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newHealthWatchSource()
+		w := startTestHealthWatch(t, t.Context(), fastWatch(2), source)
+		source.update(func(h *HealthSnapshot) { delete(h.Checks, "OSD_DOWN") })
+		source.awaitReads(t, 2)
+		source.update(func(h *HealthSnapshot) { h.Checks["OSD_DOWN"] = HealthCheck{Severity: "HEALTH_WARN", Count: 1} })
+		awaitEnded(t, w.stream.Done())
+		if err := w.Stop(); !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "watch health: event 3 (changed)") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if rest := closedOf(t, w); len(rest) != 2 {
+			t.Fatalf("the buffered events before the overflow = %+v", rest)
+		}
+	})
 }
 
 func TestHealthWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source := newHealthWatchSource()
 	w := startTestHealthWatch(t, t.Context(), fastWatch(1), source)
-	source.update(func(*HealthSnapshot) {})
 	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
@@ -272,29 +275,31 @@ func TestHealthWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 }
 
 func TestHealthWatchSnapshotsAreIndependent(t *testing.T) {
-	source := newHealthWatchSource()
-	w := startTestHealthWatch(t, t.Context(), fastWatch(8), source)
-	baseline := nextOf(t, w)
-	// Editing a delivered snapshot, its check map, detail slices and mutes
-	// included, changes neither the comparison state nor a later event.
-	delete(baseline.Health.Checks, "OSD_DOWN")
-	baseline.Health.Checks["FUTURE_Code_x"].Details[0] = "edited"
-	baseline.Health.Mutes[0].Count = 77
-	source.awaitReads(t, 3)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("a consumer edit produced %d events", n)
-	}
-	source.update(func(h *HealthSnapshot) { h.Mutes = h.Mutes[:1] })
-	first := nextOf(t, w)
-	first.Health.Checks["FUTURE_Code_x"].Details[1] = "edited"
-	source.update(func(h *HealthSnapshot) { delete(h.Checks, "OSD_DOWN") })
-	second := nextOf(t, w)
-	if _, ok := first.Health.Checks["OSD_DOWN"]; !ok || first.Health.Checks["FUTURE_Code_x"].Details[0] != "a" || len(first.Health.Mutes) != 1 {
-		t.Fatalf("first change = %+v", first.Health)
-	}
-	if second.Health.Checks["FUTURE_Code_x"].Details[1] != "b" || second.Health.Mutes[0].Count != 2 {
-		t.Fatalf("a later poll or an edit changed a delivered snapshot: %+v then %+v", first.Health, second.Health)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newHealthWatchSource()
+		w := startTestHealthWatch(t, t.Context(), fastWatch(8), source)
+		baseline := nextOf(t, w)
+		// Editing a delivered snapshot, its check map, detail slices and mutes
+		// included, changes neither the comparison state nor a later event.
+		delete(baseline.Health.Checks, "OSD_DOWN")
+		baseline.Health.Checks["FUTURE_Code_x"].Details[0] = "edited"
+		baseline.Health.Mutes[0].Count = 77
+		source.awaitReads(t, 3)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("a consumer edit produced %d events", n)
+		}
+		source.update(func(h *HealthSnapshot) { h.Mutes = h.Mutes[:1] })
+		first := nextOf(t, w)
+		first.Health.Checks["FUTURE_Code_x"].Details[1] = "edited"
+		source.update(func(h *HealthSnapshot) { delete(h.Checks, "OSD_DOWN") })
+		second := nextOf(t, w)
+		if _, ok := first.Health.Checks["OSD_DOWN"]; !ok || first.Health.Checks["FUTURE_Code_x"].Details[0] != "a" || len(first.Health.Mutes) != 1 {
+			t.Fatalf("first change = %+v", first.Health)
+		}
+		if second.Health.Checks["FUTURE_Code_x"].Details[1] != "b" || second.Health.Mutes[0].Count != 2 {
+			t.Fatalf("a later poll or an edit changed a delivered snapshot: %+v then %+v", first.Health, second.Health)
+		}
+	})
 }
 
 func TestHealthWatchFailedBaselineStartsNothing(t *testing.T) {

@@ -268,3 +268,35 @@ func (t monitorTopology) monitorConfigTargets(ctx context.Context, control testc
 	}
 	return targets, nil
 }
+
+// refreshMonitorConfig refreshes the control configuration after a monitor
+// change. The caller holds c.mu.
+func (t monitorTopology) refreshMonitorConfig(ctx context.Context) error {
+	return t.refreshMonitorConfigAfterRemoval(ctx, "")
+}
+
+// RefreshMonitorConfig copies the live quorum's bootstrap addresses into the
+// global mon_host entry of every owned daemon's ceph.conf, including stopped
+// daemons, without starting or restarting them. Other entries and comments are
+// retained. Caller-owned clients and multicluster daemon configs are not copied.
+//
+// AddMonitor and MonitorContainer.Remove already refresh these files. Retry this method
+// after an AddMonitor that joined native membership but could not copy every
+// config; retry MonitorContainer.Remove itself after a partial removal. Successful copies
+// and the future-client template are retained on partial failure. Repeating a
+// refresh reads each current file and skips copies that are already up to date.
+// External config writers must not race this operation: Docker has no file CAS.
+//
+//purpose:condition,handoff
+func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
+	if c == nil {
+		return invalid(errors.New("ceph cluster is unavailable"))
+	}
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	return c.monitorTopology().refreshMonitorConfig(ctx)
+}

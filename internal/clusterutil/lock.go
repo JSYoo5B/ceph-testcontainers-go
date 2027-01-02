@@ -82,6 +82,14 @@ func (s *lockQueueSet) leave(mutex *sync.Mutex, w *lockWaiter) {
 	s.waiting[mutex] = queue
 }
 
+// LockWaiters returns how many callers of LockMutex wait for mutex now. A test
+// that holds mutex uses it to learn that an operation is queued.
+func LockWaiters(mutex *sync.Mutex) int {
+	lockQueues.mu.Lock()
+	defer lockQueues.mu.Unlock()
+	return len(lockQueues.waiting[mutex])
+}
+
 // acquire waits for w's turn and then polls the mutex until it is free.
 func (w *lockWaiter) acquire(ctx context.Context, mutex *sync.Mutex) error {
 	defer lockQueues.leave(mutex, w)

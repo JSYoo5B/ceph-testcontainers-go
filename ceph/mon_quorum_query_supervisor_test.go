@@ -324,6 +324,7 @@ func TestMonitorQuorumHangControlStartupDelayBreaksOnlyWallClockMargin(t *testin
 
 // Negative controls: the verifiers must fail on outcomes they exist to catch.
 func TestMonitorQuorumHangVerifiersRejectBrokenOutcomes(t *testing.T) {
+	t.Parallel()
 	python := installedPython(t)
 	good := runMonitorQuorumHang(t, 0, monitorQuorumOwnedDescendant)
 

@@ -18,7 +18,7 @@ func TestTopologySnapshotContextsHonorBusyOwnerDeadline(t *testing.T) {
 	for _, getter := range []string{"config", "managers", "monitors", "osds"} {
 		t.Run(getter, func(t *testing.T) {
 			cluster := &Container{}
-			assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
+			clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
 				var err error
 				switch getter {
 				case "config":
@@ -301,5 +301,50 @@ func TestTopologyAccessorsRejectANilCluster(t *testing.T) {
 	}
 	if osds, err := cluster.OSDs(ctx); err == nil || osds != nil {
 		t.Errorf("OSDs accepted a nil cluster: %v %v", osds, err)
+	}
+}
+
+func TestConnectionConfigNamesTheFilesAndReturnsTheZeroValueOnError(t *testing.T) {
+	cluster := &Container{bootstrap: bootstrapRecord{config: []byte("conf-bytes"), keyring: []byte("keyring-bytes")}}
+	cfg, err := cluster.ConnectionConfig(t.Context())
+	if err != nil || string(cfg.Conf) != "conf-bytes" || string(cfg.Keyring) != "keyring-bytes" {
+		t.Fatalf("container fields swapped or missing: %q %q %v", cfg.Conf, cfg.Keyring, err)
+	}
+	cfg.Conf[0], cfg.Keyring[0] = 'X', 'X'
+	again, err := cluster.ConnectionConfig(t.Context())
+	if err != nil || string(again.Conf) != "conf-bytes" || string(again.Keyring) != "keyring-bytes" {
+		t.Fatalf("container copies alias cluster state: %q %q %v", again.Conf, again.Keyring, err)
+	}
+	for name, broken := range map[string]*Container{
+		"terminated": {bootstrap: bootstrapRecord{config: []byte("c"), keyring: []byte("k")}, closed: true},
+		"no config":  {bootstrap: bootstrapRecord{keyring: []byte("k")}},
+		"no keyring": {bootstrap: bootstrapRecord{config: []byte("c")}},
+	} {
+		got, err := broken.ConnectionConfig(t.Context())
+		if err == nil || got.Conf != nil || got.Keyring != nil {
+			t.Fatalf("%s: returned %+v with err %v", name, got, err)
+		}
+	}
+
+	client := &ClientConfig{name: "client.app", ready: true, config: []byte("client-conf"), keyring: []byte("client-key")}
+	got, err := client.ConnectionConfig()
+	if err != nil || !bytes.Equal(got.Conf, []byte("client-conf")) || !bytes.Equal(got.Keyring, []byte("client-key")) {
+		t.Fatalf("client fields swapped or missing: %q %q %v", got.Conf, got.Keyring, err)
+	}
+	got.Conf[0], got.Keyring[0] = 'X', 'X'
+	if string(client.config) != "client-conf" || string(client.keyring) != "client-key" {
+		t.Fatal("client copies alias descriptor state")
+	}
+	var nilClient *ClientConfig
+	for name, unavailable := range map[string]*ClientConfig{
+		"nil":        nilClient,
+		"not ready":  {config: []byte("c"), keyring: []byte("k")},
+		"no config":  {ready: true, keyring: []byte("k")},
+		"no keyring": {ready: true, config: []byte("c")},
+	} {
+		got, err := unavailable.ConnectionConfig()
+		if err == nil || got.Conf != nil || got.Keyring != nil {
+			t.Fatalf("%s: returned %+v with err %v", name, got, err)
+		}
 	}
 }

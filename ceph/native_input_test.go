@@ -434,6 +434,7 @@ func TestNativeCommandInputCanceledBeforeLaunch(t *testing.T) {
 // A supervisor killed by a signal leaves its command unconfirmed, as without
 // input, and Stop confirms it after the container restarted.
 func TestNativeCommandInputSupervisorKilledBySignal(t *testing.T) {
+	t.Parallel()
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
 	input := NewNativeInput()
@@ -468,6 +469,7 @@ func TestNativeCommandInputSupervisorKilledBySignal(t *testing.T) {
 // command unconfirmed all the same: the call keeps the registration and a
 // Stop handle until the container restarted.
 func TestNativeCommandInputCancellationAtSupervisorDeath(t *testing.T) {
+	t.Parallel()
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
 	ctx, cancel := context.WithCancel(t.Context())
