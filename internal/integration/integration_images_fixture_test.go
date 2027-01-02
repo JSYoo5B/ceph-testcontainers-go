@@ -1,6 +1,8 @@
 package integration_test
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -38,5 +40,33 @@ func TestIntegrationImage(t *testing.T) {
 		if err != nil || image != test.want {
 			t.Errorf("%s: image %q, error %v, want %q", name, image, err, test.want)
 		}
+	}
+}
+
+func TestRGWImage(t *testing.T) {
+	const control = "CTG_RGW_IMAGE_CONTROL"
+	if os.Getenv(control) != "" {
+		t.Log("RGW_IMAGE=" + harness.RGWImage(t))
+		return
+	}
+	for _, tc := range []struct {
+		name, essential, rgw, aggregate string
+		want                            string
+		fails                           bool
+	}{
+		{name: "role", essential: "example/essential", rgw: "example/rgw", want: "RGW_IMAGE=example/rgw"},
+		{name: "missing role", essential: "example/essential", want: "CEPH_TEST_RGW_IMAGE is required by the selected roles; no fallback", fails: true},
+		{name: "aggregate", aggregate: "example/all", want: "RGW_IMAGE=example/all"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// RGWImage ends its test on a missing role, so each case runs in a child.
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRGWImage$", "-test.v")
+			cmd.Env = append(os.Environ(), control+"=1", "SCENARIO_IMAGE_LAYOUT=",
+				"CEPH_TEST_ESSENTIAL_IMAGE="+tc.essential, "CEPH_TEST_RGW_IMAGE="+tc.rgw, "CEPH_TEST_IMAGE="+tc.aggregate)
+			output, err := cmd.CombinedOutput()
+			if (err != nil) != tc.fails || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("want %q, failure %t; got %v\n%s", tc.want, tc.fails, err, output)
+			}
+		})
 	}
 }

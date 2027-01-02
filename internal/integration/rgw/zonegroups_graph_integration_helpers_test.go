@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -24,6 +23,7 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
+	rgwImage := harness.RGWImage(t)
 	essentialImage, options := harness.IntegrationImages(t)
 	options = append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	if host {
@@ -59,10 +59,6 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 		t.Fatalf("source quorum did not survive primary removal: status=%+v error=%v", status, err)
 	}
 	t.Log("source primary MON a removed before multisite construction; surviving quorum b,c and independent CLI remain available")
-	rgwImage := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if rgwImage == "" {
-		rgwImage = essentialImage
-	}
 	// Deliberately declare the master last. Run chooses roles by name rather
 	// than assuming that the first caller-provided storage cluster is master.
 	fixture, err := multisite.Run(ctx, rgwImage, multisite.WithTopologyConfig(multisite.TopologyConfig{

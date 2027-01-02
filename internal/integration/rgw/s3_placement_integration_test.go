@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -157,6 +156,7 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	defer cancel()
 	image, options := harness.IntegrationImages(t)
 	options = append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	rgwImage := harness.RGWImage(t)
 	clusters := make([]*ceph.Container, 2)
 	for i := range clusters {
 		cluster, err := ceph.Run(ctx, image, options...)
@@ -175,10 +175,6 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	rgwImage := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if rgwImage == "" {
-		rgwImage = image
 	}
 	fixture, err := multisite.Run(ctx, rgwImage, multisite.WithConfig(multisite.Config{Source: clusters[0], Destination: clusters[1], SourceZone: "tc-realm-source", DestinationZone: "tc-realm-destination"}))
 	if fixture != nil {

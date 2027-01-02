@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,10 +37,7 @@ type pollTimingImages struct {
 func pollTimingSelectedImages(t *testing.T) pollTimingImages {
 	t.Helper()
 	cluster, options := harness.NativeIntegrationImages(t)
-	gateway, err := harness.IntegrationImage(os.Getenv, "CEPH_TEST_RGW_IMAGE")
-	if err != nil {
-		t.Fatal(err)
-	}
+	gateway := harness.RGWImage(t)
 	t.Logf("RGW_POLL_IMAGES cluster=%s gateway=%s", cluster, gateway)
 	return pollTimingImages{cluster: cluster, options: options, gateway: gateway}
 }
@@ -329,11 +325,8 @@ func TestRGWStartupPollTimingProfile(t *testing.T) {
 			if mode.Host {
 				opts = append(opts, ceph.WithHostNetwork())
 			}
+			image := harness.RGWImage(t)
 			source, destination, _, _ := harness.NewMultiClusterPairWithContext(t, ctx, opts...)
-			image, _ := harness.IntegrationImages(t)
-			if role := os.Getenv("CEPH_TEST_RGW_IMAGE"); role != "" {
-				image = role
-			}
 			link, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{Source: source, Destination: destination, SourceZone: "source", DestinationZone: "destination", Timing: multisite.TimingProfile{IncrementalSync: true}}))
 			if link != nil {
 				t.Cleanup(func() {

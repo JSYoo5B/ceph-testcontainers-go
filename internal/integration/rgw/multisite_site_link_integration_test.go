@@ -9,11 +9,12 @@ import (
 
 func TestRegionalRGWMultisite(t *testing.T) {
 	testgate.Docker(t)
+	rgwImage := harness.RGWImage(t)
 	for _, name := range []string{"regional", "mixed"} {
 		t.Run(name, func(t *testing.T) {
 			source, _ := harness.SiteCluster(t, true)
 			destination, _ := harness.SiteCluster(t, name == "regional")
-			runMultisitePair(t, source, destination, true)
+			runMultisitePair(t, rgwImage, source, destination, true)
 		})
 	}
 }

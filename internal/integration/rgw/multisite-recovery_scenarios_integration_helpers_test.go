@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,12 +28,8 @@ func waitRGWScenarioBucketPolicyImport(t *testing.T, ctx context.Context, link *
 
 func newRGWScenario(t *testing.T, ctx context.Context, realm string) (*multisite.Fixture, harness.S3HTTPClient, harness.S3HTTPClient) {
 	t.Helper()
+	image := harness.RGWImage(t)
 	source, destination, _, _ := harness.NewMultiClusterPair(t)
-	essentialImage, _ := harness.IntegrationImages(t)
-	image := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if image == "" {
-		image = essentialImage
-	}
 	link, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{Source: source, Destination: destination, Realm: realm, SourceZone: "source", DestinationZone: "destination"}))
 	if link != nil {
 		t.Cleanup(func() {

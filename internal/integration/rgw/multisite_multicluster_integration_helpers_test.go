@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -31,19 +30,15 @@ import (
 
 func testMultiClusterRGWMultisite(t *testing.T, options ...testcontainers.ContainerCustomizer) {
 	t.Helper()
+	rgwImage := harness.RGWImage(t)
 	source, destination, _, _ := harness.NewMultiClusterPair(t, options...)
-	runMultisitePair(t, source, destination, false)
+	runMultisitePair(t, rgwImage, source, destination, false)
 }
 
-func runMultisitePair(t *testing.T, source, destination *ceph.Container, regional bool) {
+func runMultisitePair(t *testing.T, rgwImage string, source, destination *ceph.Container, regional bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	essentialImage, _ := harness.IntegrationImages(t)
-	rgwImage := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if rgwImage == "" {
-		rgwImage = essentialImage
-	}
 	// The RGW role needs no Python or Ceph CLI. Setup must select the
 	// source and destination essential images without an explicit override.
 	multisite, err := multisite.Run(ctx, rgwImage, multisite.WithConfig(multisite.Config{
