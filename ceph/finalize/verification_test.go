@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -290,6 +291,58 @@ func gapReasons(check VerificationCheck) string {
 		reasons = append(reasons, gap.Source+": "+gap.Reason)
 	}
 	return strings.Join(reasons, "\n")
+}
+
+// wantCheck is the whole expected content of one check of a report, apart
+// from its expectation results.
+type wantCheck struct {
+	outcome                        VerificationOutcome
+	permitted, unexpected, omitted int
+	// findings lists the retained findings in order, as "<container ID>/<event>".
+	// The event is the crash ID, or the fixture's id=... in a log line.
+	findings []string
+	// truncated lists the findings that keep only a part of their text.
+	truncated []string
+	// gaps holds a part of each "<source>: <reason>", in order.
+	gaps []string
+}
+
+var fixtureEventID = regexp.MustCompile(`\bid=(\S+)`)
+
+func (want wantCheck) compare(t *testing.T, name string, got VerificationCheck) {
+	t.Helper()
+	if got.Outcome != want.outcome {
+		t.Errorf("%s: outcome %s, want %s", name, got.Outcome, want.outcome)
+	}
+	if got.Permitted != want.permitted || got.Unexpected != want.unexpected || got.OmittedFindings != want.omitted {
+		t.Errorf("%s: %d permitted, %d unexpected, %d omitted; want %d, %d, %d", name,
+			got.Permitted, got.Unexpected, got.OmittedFindings, want.permitted, want.unexpected, want.omitted)
+	}
+	var findings, truncated []string
+	for _, finding := range got.Findings {
+		event := finding.CrashID
+		if id := fixtureEventID.FindStringSubmatch(finding.Text); event == "" && id != nil {
+			event = id[1]
+		}
+		findings = append(findings, finding.ContainerID+"/"+event)
+		if finding.Truncated {
+			truncated = append(truncated, finding.ContainerID+"/"+event)
+		}
+		if len(finding.Text) > maxFindingText {
+			t.Errorf("%s: finding %s/%s keeps %d bytes of text, more than %d", name, finding.ContainerID, event, len(finding.Text), maxFindingText)
+		}
+	}
+	if !slices.Equal(findings, want.findings) {
+		t.Errorf("%s: findings %v, want %v", name, findings, want.findings)
+	}
+	if !slices.Equal(truncated, want.truncated) {
+		t.Errorf("%s: truncated findings %v, want %v", name, truncated, want.truncated)
+	}
+	if !slices.EqualFunc(got.Gaps, want.gaps, func(gap VerificationGap, part string) bool {
+		return strings.Contains(gap.Source+": "+gap.Reason, part)
+	}) {
+		t.Errorf("%s: gaps\n%s\nwant %q", name, gapReasons(got), want.gaps)
+	}
 }
 
 // An ordinary run is clean: the bootstrap warning is outside the log window
@@ -605,10 +658,12 @@ func TestVerificationRequiredExpectations(t *testing.T) {
 // without the mutation.
 func TestVerificationGapsAreIncomplete(t *testing.T) {
 	cases := []struct {
-		name   string
-		mutate func(*verifyFixture)
-		logs   string
-		crash  string
+		name string
+		// crashes are the configured crash expectations.
+		crashes []CrashExpectation
+		mutate  func(*verifyFixture)
+		logs    string
+		crash   string
 	}{
 		{name: "control"},
 		{name: "removed container", mutate: func(fx *verifyFixture) { fx.docker.containers["osd1"].removed = true },
@@ -642,10 +697,9 @@ func TestVerificationGapsAreIncomplete(t *testing.T) {
 			crash: "osd.1: crash directory failed: archive refused"},
 		{name: "missing crash directory", mutate: func(fx *verifyFixture) { fx.docker.containers["osd1"].noCrash = true },
 			crash: "osd.1: the container has no crash directory"},
-		{name: "crash without done marker", mutate: func(fx *verifyFixture) {
+		{name: "crash without done marker", crashes: []CrashExpectation{{Name: "osd1", Daemon: "osd.1"}}, mutate: func(fx *verifyFixture) {
 			ctr := fx.docker.containers["osd1"]
 			ctr.crashes, ctr.notDone = []string{"2026-10-23T01:03:00Z_partial"}, map[string]bool{"2026-10-23T01:03:00Z_partial": true}
-			fx.config.Crashes = []CrashExpectation{{Name: "osd1", Daemon: "osd.1"}}
 		}, crash: "osd.1: crash 2026-10-23T01:03:00Z_partial has no done marker"},
 		{name: "container added after the activation", mutate: func(fx *verifyFixture) {
 			fx.docker.containers["osd2"] = &fakeVerifyContainer{startedAt: verifyStart.Format(time.RFC3339Nano)}
@@ -657,18 +711,10 @@ func TestVerificationGapsAreIncomplete(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newVerifyFixture()
-			fx.config.MaxLogBytes = 1024
+			fx.config.MaxLogBytes, fx.config.Crashes = 1024, tc.crashes
 			v := fx.activate(t)
 			if tc.mutate != nil {
 				tc.mutate(fx)
-			}
-			if tc.name == "crash without done marker" {
-				// The expectation was added after the activation.
-				var err error
-				_, v.logs, v.crashes, err = normalizeVerificationConfig(fx.config)
-				if err != nil {
-					t.Fatal(err)
-				}
 			}
 			report := fx.evaluate(t, v)
 			want := VerificationIncomplete
@@ -842,74 +888,73 @@ func TestVerificationConfigValidation(t *testing.T) {
 	if _, logs, _, _ := normalizeVerificationConfig(VerificationConfig{Logs: []LogExpectation{{Name: "r", Pattern: "x", Required: true}}}); logs[0].minCount != 1 {
 		t.Fatalf("a required expectation without MinCount needs %d events", logs[0].minCount)
 	}
-	for name, mutate := range map[string]func(*VerificationConfig){
-		"two-line name":            func(c *VerificationConfig) { c.Name = "a\nb" },
-		"negative timeout":         func(c *VerificationConfig) { c.Timeout = -time.Second },
-		"long timeout":             func(c *VerificationConfig) { c.Timeout = 6 * time.Minute },
-		"long operation timeout":   func(c *VerificationConfig) { c.OperationTimeout = 2 * time.Minute },
-		"huge log limit":           func(c *VerificationConfig) { c.MaxLogBytes = 1 << 30 },
-		"huge finding limit":       func(c *VerificationConfig) { c.MaxFindings = 5000 },
-		"log without name":         func(c *VerificationConfig) { c.Logs[0].Name = "" },
-		"log without pattern":      func(c *VerificationConfig) { c.Logs[0].Pattern = "" },
-		"log with invalid pattern": func(c *VerificationConfig) { c.Logs[0].Pattern = "(" },
-		"log with unknown event":   func(c *VerificationConfig) { c.Logs[0].Event = "info" },
-		"min over max":             func(c *VerificationConfig) { c.Logs[0].MinCount = 4 },
-		"negative count":           func(c *VerificationConfig) { c.Logs[0].MaxCount = -1 },
-		"min without required":     func(c *VerificationConfig) { c.Logs[0].Required = false },
-		"duplicate names":          func(c *VerificationConfig) { c.Crashes[0].Name = "l" },
-		"crash without criteria":   func(c *VerificationConfig) { c.Crashes[0].Process = "" },
-		"crash invalid signature":  func(c *VerificationConfig) { c.Crashes[0].Signature = "[" },
-		"crash daemon newline":     func(c *VerificationConfig) { c.Crashes[0].Daemon = "osd.0\n" },
-		"too many redactions":      func(c *VerificationConfig) { c.RedactValues = make([]string, 129) },
-		"redaction with newline":   func(c *VerificationConfig) { c.RedactValues = []string{"a\nb"} },
-		"redaction with return":    func(c *VerificationConfig) { c.RedactValues = []string{"a\rb"} },
-		"invalid container": func(c *VerificationConfig) {
-			c.AdditionalContainers = []diagnostics.Target{{Role: "x\ny"}}
-		},
+	// The refusal texts are part of the contract: each names the field at fault.
+	for _, tc := range []struct {
+		name   string
+		mutate func(*VerificationConfig)
+		want   string
+	}{
+		{"two-line name", func(c *VerificationConfig) { c.Name = "a\nb" },
+			"name must be one line of at most 128 bytes"},
+		{"negative timeout", func(c *VerificationConfig) { c.Timeout = -time.Second },
+			"timeouts out of range"},
+		{"long timeout", func(c *VerificationConfig) { c.Timeout = 6 * time.Minute },
+			"timeouts out of range"},
+		{"long operation timeout", func(c *VerificationConfig) { c.OperationTimeout = 2 * time.Minute },
+			"timeouts out of range"},
+		{"huge log limit", func(c *VerificationConfig) { c.MaxLogBytes = 1 << 30 },
+			"limits out of range"},
+		{"huge finding limit", func(c *VerificationConfig) { c.MaxFindings = 5000 },
+			"limits out of range"},
+		{"too many expectations", func(c *VerificationConfig) { c.Logs = make([]LogExpectation, 257) },
+			"more than 256 expectations of one kind"},
+		{"log without name", func(c *VerificationConfig) { c.Logs[0].Name = "" },
+			"log expectation name must be one non-empty line of at most 128 bytes"},
+		{"log without pattern", func(c *VerificationConfig) { c.Logs[0].Pattern = "" },
+			`log expectation "l" has no pattern`},
+		{"log with invalid pattern", func(c *VerificationConfig) { c.Logs[0].Pattern = "(" },
+			"expectation \"l\": error parsing regexp: missing closing ): `(`"},
+		{"log with unknown event", func(c *VerificationConfig) { c.Logs[0].Event = "info" },
+			`log expectation "l" has unknown event "info"`},
+		{"log daemon newline", func(c *VerificationConfig) { c.Logs[0].Daemon = "osd\n" },
+			`expectation "l" has an invalid criterion`},
+		{"min over max", func(c *VerificationConfig) { c.Logs[0].MinCount = 4 },
+			`expectation "l" requires more events than it permits`},
+		{"negative count", func(c *VerificationConfig) { c.Logs[0].MaxCount = -1 },
+			`expectation "l" has a negative count`},
+		{"min without required", func(c *VerificationConfig) { c.Logs[0].Required = false },
+			`expectation "l" sets MinCount without Required`},
+		{"duplicate names", func(c *VerificationConfig) { c.Crashes[0].Name = "l" },
+			`expectation name "l" is used twice`},
+		{"crash without name", func(c *VerificationConfig) { c.Crashes[0].Name = "" },
+			"crash expectation name must be one non-empty line of at most 128 bytes"},
+		{"crash without criteria", func(c *VerificationConfig) { c.Crashes[0].Process = "" },
+			`crash expectation "c" needs a daemon, a process or a signature`},
+		{"crash invalid signature", func(c *VerificationConfig) { c.Crashes[0].Signature = "[" },
+			"expectation \"c\": error parsing regexp: missing closing ]: `[`"},
+		{"crash daemon newline", func(c *VerificationConfig) { c.Crashes[0].Daemon = "osd.0\n" },
+			`expectation "c" has an invalid criterion`},
+		{"crash process newline", func(c *VerificationConfig) { c.Crashes[0].Process = "a\nb" },
+			`crash expectation "c" has an invalid process`},
+		{"too many redactions", func(c *VerificationConfig) { c.RedactValues = make([]string, 129) },
+			"too many additional containers or redaction values"},
+		{"long redaction", func(c *VerificationConfig) { c.RedactValues = []string{strings.Repeat("x", 4097)} },
+			"redaction value exceeds 4096 bytes"},
+		{"redaction with newline", func(c *VerificationConfig) { c.RedactValues = []string{"a\nb"} },
+			"redaction value must be one line; log lines are masked one at a time"},
+		{"redaction with return", func(c *VerificationConfig) { c.RedactValues = []string{"a\rb"} },
+			"redaction value must be one line; log lines are masked one at a time"},
+		{"redaction with both", func(c *VerificationConfig) { c.RedactValues = []string{"a\r\nb"} },
+			"redaction value must be one line; log lines are masked one at a time"},
+		{"invalid container", func(c *VerificationConfig) { c.AdditionalContainers = []diagnostics.Target{{Role: "x\ny"}} },
+			"invalid container description"},
 	} {
 		config := valid
 		config.Logs, config.Crashes = slices.Clone(valid.Logs), slices.Clone(valid.Crashes)
-		mutate(&config)
-		if _, _, _, err := normalizeVerificationConfig(config); !errors.Is(err, ceph.ErrInvalidRequest) {
-			t.Errorf("%s: err = %v", name, err)
-		}
-	}
-}
-
-// The refusal texts are part of the contract: each names the field at fault.
-func TestVerificationConfigRefusalMessages(t *testing.T) {
-	valid := VerificationConfig{
-		Logs:    []LogExpectation{{Name: "l", Pattern: "x", Event: LogClusterWarning, Required: true, MinCount: 2, MaxCount: 3}},
-		Crashes: []CrashExpectation{{Name: "c", Process: "ceph-osd"}},
-	}
-	for want, mutate := range map[string]func(*VerificationConfig){
-		"verification: name must be one line of at most 128 bytes":                             func(c *VerificationConfig) { c.Name = "a\nb" },
-		"verification: timeouts out of range":                                                  func(c *VerificationConfig) { c.Timeout = -time.Second },
-		"verification: limits out of range":                                                    func(c *VerificationConfig) { c.MaxFindings = 5000 },
-		"verification: more than 256 expectations of one kind":                                 func(c *VerificationConfig) { c.Logs = make([]LogExpectation, 257) },
-		"verification: too many additional containers or redaction values":                     func(c *VerificationConfig) { c.RedactValues = make([]string, 129) },
-		"verification: invalid container description":                                          func(c *VerificationConfig) { c.AdditionalContainers = []diagnostics.Target{{Role: "x\ny"}} },
-		"verification: redaction value exceeds 4096 bytes":                                     func(c *VerificationConfig) { c.RedactValues = []string{strings.Repeat("x", 4097)} },
-		"verification: redaction value must be one line; log lines are masked one at a time":   func(c *VerificationConfig) { c.RedactValues = []string{"a\r\nb"} },
-		"verification: log expectation name must be one non-empty line of at most 128 bytes":   func(c *VerificationConfig) { c.Logs[0].Name = "" },
-		"verification: crash expectation name must be one non-empty line of at most 128 bytes": func(c *VerificationConfig) { c.Crashes[0].Name = "" },
-		`verification: expectation name "l" is used twice`:                                     func(c *VerificationConfig) { c.Crashes[0].Name = "l" },
-		`verification: expectation "l" has a negative count`:                                   func(c *VerificationConfig) { c.Logs[0].MaxCount = -1 },
-		`verification: expectation "l" sets MinCount without Required`:                         func(c *VerificationConfig) { c.Logs[0].Required = false },
-		`verification: expectation "l" has an invalid criterion`:                               func(c *VerificationConfig) { c.Logs[0].Daemon = "osd\n" },
-		`verification: expectation "l" requires more events than it permits`:                   func(c *VerificationConfig) { c.Logs[0].MinCount = 4 },
-		"verification: expectation \"l\": error parsing regexp: missing closing ): `(`":        func(c *VerificationConfig) { c.Logs[0].Pattern = "(" },
-		`verification: log expectation "l" has no pattern`:                                     func(c *VerificationConfig) { c.Logs[0].Pattern = "" },
-		`verification: log expectation "l" has unknown event "info"`:                           func(c *VerificationConfig) { c.Logs[0].Event = "info" },
-		`verification: crash expectation "c" has an invalid process`:                           func(c *VerificationConfig) { c.Crashes[0].Process = "a\nb" },
-		`verification: crash expectation "c" needs a daemon, a process or a signature`:         func(c *VerificationConfig) { c.Crashes[0].Process = "" },
-	} {
-		config := valid
-		config.Logs, config.Crashes = slices.Clone(valid.Logs), slices.Clone(valid.Crashes)
-		mutate(&config)
+		tc.mutate(&config)
 		_, _, _, err := normalizeVerificationConfig(config)
-		if err == nil || !strings.HasSuffix(err.Error(), want) || !errors.Is(err, ceph.ErrInvalidRequest) {
-			t.Errorf("want %q, got %v", want, err)
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasSuffix(err.Error(), "verification: "+tc.want) {
+			t.Errorf("%s: error %v, want %q", tc.name, err, tc.want)
 		}
 	}
 }
