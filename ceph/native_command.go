@@ -1,18 +1,14 @@
 package ceph
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 	"unicode"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
@@ -39,7 +35,9 @@ const (
 var ErrNativeCommandIncomplete = errors.New("native command did not complete within its limits")
 
 // errNativeTerminated is the cause with which Terminate cancels a running
-// command.
+// command. It has the same text as errClusterTerminated on purpose: this one is
+// only a context cause, and errClusterTerminated is the error that callers
+// see, which has a category.
 var errNativeTerminated = errors.New("ceph cluster is terminated")
 
 var errNativeTargetRemoved = errors.New("native command target is being removed")
@@ -67,96 +65,6 @@ type NativeCommand struct {
 	// be 0. An Input serves one command.
 	Input    *NativeInput
 	MaxInput int
-}
-
-// ErrNativeInputClosed reports a write to a NativeInput that was closed, or
-// whose command no longer takes input.
-var ErrNativeInputClosed = errors.New("native command input is closed")
-
-// NativeInput is the standard input of one NativeCommand while it runs.
-// Write sends data in order, and Close ends the input. The command gets
-// exactly the bytes written, without a shell, an encoding or a terminal in
-// between. Nothing that is written appears in arguments, the environment,
-// files, errors, labels or diagnostics; the command's own output is returned
-// as it wrote it, so a command that must not reveal its input must not echo
-// it.
-//
-// Inside the container the supervisor reads what arrives at once, up to
-// MaxInput, and passes it on as the command reads, so a command that reads
-// slowly or not at all does not hold up Write. Its methods are safe for
-// concurrent use.
-type NativeInput struct {
-	writes   chan supervised.InputWrite
-	closed   chan struct{}
-	finished chan struct{}
-	close    sync.Once
-	claimed  atomic.Bool
-}
-
-// NewNativeInput returns an open input for one NativeCommand.
-//
-//purpose:native
-func NewNativeInput() *NativeInput {
-	return &NativeInput{writes: make(chan supervised.InputWrite), closed: make(chan struct{}), finished: make(chan struct{})}
-}
-
-// Write sends data to the command's standard input after the data of earlier
-// writes, and returns once the input stream to the container took all of it.
-// A write before RunNativeCommand starts the command waits for it. ctx bounds
-// that wait; when ctx ends after the stream took the data, Write returns ctx's
-// error, and the command may still get the data, as
-// NativeCommandResult.InputWritten tells. Write copies data before it returns.
-//
-// A write that would take the input past MaxInput is refused whole with an
-// error that matches ErrInvalidRequest, and the input stays open. Once the
-// input is closed, or the command ended or its input stream failed, Write
-// returns an error that matches ErrNativeInputClosed. An empty write sends
-// nothing.
-//
-//purpose:native
-func (in *NativeInput) Write(ctx context.Context, data []byte) error {
-	select {
-	case <-in.closed:
-		return ErrNativeInputClosed
-	case <-in.finished:
-		return ErrNativeInputClosed
-	default:
-	}
-	if len(data) == 0 {
-		return nil
-	}
-	done := make(chan error, 1)
-	select {
-	case in.writes <- supervised.InputWrite{Data: bytes.Clone(data), Done: done}:
-	case <-in.closed:
-		return ErrNativeInputClosed
-	case <-in.finished:
-		return ErrNativeInputClosed
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case err := <-done:
-		switch {
-		case errors.Is(err, supervised.ErrInputLimit):
-			return invalidRequest("native command input: the write would exceed MaxInput")
-		case err != nil:
-			return fmt.Errorf("%w: %w", ErrNativeInputClosed, err)
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// Close ends the input: the command gets the end of input after every byte
-// written before. Close is idempotent and never fails; a command that ended
-// before is not affected.
-//
-//purpose:native
-func (in *NativeInput) Close() error {
-	in.close.Do(func() { close(in.closed) })
-	return nil
 }
 
 // NativeCommandResult is the outcome of a supervised native command. Stdout
@@ -228,127 +136,6 @@ func (e *NativeCommandUnstoppedError) Stop(ctx context.Context) error {
 		inv.owner.native.calls.forget(inv)
 	}
 	return nil
-}
-
-// nativeInvocation is one RunNativeCommand call, from its start until its
-// command is known to have ended.
-type nativeInvocation struct {
-	owner  *Container
-	target testcontainers.Container
-	// targetID captures the Docker instance at admission rather than reading a
-	// possibly mutable wrapper again while draining invocations.
-	targetID string
-	label    string
-	cancel   context.CancelCauseFunc
-	// stopCommand confirms that the command of marker no longer runs:
-	// supervised.Cancel.
-	stopCommand func(ctx context.Context, ctr testcontainers.Container, label, marker string) error
-	// done is closed when the call has returned. It then has set marker if
-	// it could not confirm that its command stopped.
-	done   chan struct{}
-	marker string
-	// mu serializes stop.
-	mu      sync.Mutex
-	stopped bool
-}
-
-// newNativeInvocation is the invocation of one command in target, stopped by
-// supervised.Cancel. targetID is the container instance the command
-// addresses, which a fence names, or empty when no fence can name it.
-func newNativeInvocation(owner *Container, target testcontainers.Container, targetID, label string, cancel context.CancelCauseFunc) *nativeInvocation {
-	return &nativeInvocation{owner: owner, target: target, targetID: targetID, label: label,
-		cancel: cancel, stopCommand: supervised.Cancel, done: make(chan struct{})}
-}
-
-// finishInvocation records how the registered inv ended, with marker set when
-// its stop is unconfirmed, and releases what waits for its return.
-func (c *Container) finishInvocation(inv *nativeInvocation, marker string, unconfirmed bool) {
-	c.native.calls.finish(inv, marker, unconfirmed)
-	close(inv.done)
-}
-
-// stop returns once the command can no longer run. The canceler confirms
-// that inside the container, also for a command of an earlier instance of a
-// restarted container. Only a removed container is confirmed from outside: an
-// exec that Docker still starts would run in whatever instance runs then.
-func (inv *nativeInvocation) stop(ctx context.Context) error {
-	if err := clusterutil.LockMutex(ctx, &inv.mu); err != nil {
-		return fmt.Errorf("stop %s: %w", inv.label, err)
-	}
-	defer inv.mu.Unlock()
-	if inv.stopped {
-		return nil
-	}
-	if err := inv.stopCommand(ctx, inv.target, inv.label, inv.marker); err != nil {
-		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeInspectTimeout)
-		_, stateErr := inv.target.State(stateCtx)
-		cancel()
-		if !errdefs.IsNotFound(stateErr) {
-			return safeNativeError(fmt.Errorf("stop %s: %w", inv.label, err))
-		}
-	}
-	inv.stopped = true
-	return nil
-}
-
-// nativeError is an error whose text names each Docker or container
-// implementation failure in it only by its kind; Unwrap returns the original
-// error.
-type nativeError struct {
-	text string
-	err  error
-}
-
-func (e *nativeError) Error() string { return e.text }
-
-func (e *nativeError) Unwrap() error { return e.err }
-
-// safeNativeError replaces the text of every supervised.BackendError in err,
-// which Docker or the caller's container type wrote and which may quote the
-// command or its output, by its operation and kind.
-func safeNativeError(err error) error {
-	if err == nil {
-		return nil
-	}
-	text := err.Error()
-	safe := text
-	var visit func(error)
-	visit = func(err error) {
-		switch e := err.(type) {
-		case *supervised.BackendError:
-			safe = strings.ReplaceAll(safe, e.Error(), e.Op+": "+backendKind(e.Err))
-		case interface{ Unwrap() []error }:
-			for _, inner := range e.Unwrap() {
-				if inner != nil {
-					visit(inner)
-				}
-			}
-		case interface{ Unwrap() error }:
-			if inner := e.Unwrap(); inner != nil {
-				visit(inner)
-			}
-		}
-	}
-	visit(err)
-	if safe == text {
-		return err
-	}
-	return &nativeError{text: safe, err: err}
-}
-
-// backendKind names the kind of a Docker or container implementation error.
-func backendKind(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return context.Canceled.Error()
-	case errors.Is(err, context.DeadlineExceeded):
-		return context.DeadlineExceeded.Error()
-	case errdefs.IsNotFound(err):
-		return "the container does not exist"
-	case errdefs.IsConflict(err):
-		return "the container is not running, or is paused"
-	}
-	return "Docker or the container implementation failed, and errors.Unwrap returns its error"
 }
 
 // validateNativeCommand checks a command before anything runs and returns
@@ -545,28 +332,6 @@ func runSupervisedNativeCommand(ctx context.Context, target testcontainers.Conta
 	return supervised.RunWithExecCushion(ctx, target, label, command.Timeout, nativeExecCushion, command.MaxStdout, command.MaxStderr, command.Argv...)
 }
 
-// nativeLaunchError classifies a supervisor that could not start the
-// command: a container without python3, a program that does not exist or is
-// not executable, and one refused for want of a process or memory or by a
-// security policy. It returns nil for any other error. where names the
-// container in the messages, which never name the program: errors never
-// contain the arguments. err must already be safe to show.
-func nativeLaunchError(label, where string, err error) error {
-	var exit *supervised.ExitError
-	switch {
-	case supervised.MissingPython(err):
-		return &OperationError{Kind: ErrImageCapability, Op: label, Capability: "python3",
-			Err: fmt.Errorf("%s cannot run python3, which the supervisor needs: %w", where, err)}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchFailedExit:
-		return &OperationError{Kind: ErrImageCapability, Op: label,
-			Err: fmt.Errorf("the program could not be started in %s, for example because it does not exist or is not executable", where)}
-	case errors.As(err, &exit) && exit.Code == supervised.LaunchUnavailableExit:
-		return &OperationError{Kind: ErrEnvironmentUnavailable, Op: label,
-			Err: fmt.Errorf("the program could not be started in %s for want of a process or memory, or because a security policy refused it", where)}
-	}
-	return nil
-}
-
 // nativeCommandResult returns the result of a supervisor report. A command
 // that timed out or exceeded an output limit returns its result with an error
 // that wraps ErrNativeCommandIncomplete; a nonzero exit is a result.
@@ -617,106 +382,4 @@ func (c *Container) admitNativeTarget(ctx context.Context, target testcontainers
 		}
 	}
 	return invalidRequest("the container is neither part of this cluster nor attached to its network")
-}
-
-// classifyNativeBackend classifies a failed Docker call of a native command
-// whose context has not ended. Before the command was dispatched, a container
-// that is gone, stopped or paused refuses the request; afterwards the
-// command may have run, so that error stays unclassified. Any other failure
-// is the engine's. An error already classified, or one of the supervisor's
-// own, keeps its meaning.
-func classifyNativeBackend(err error, dispatched bool) error {
-	var backend *supervised.BackendError
-	switch {
-	case !errors.As(err, &backend) || classified(err):
-		return err
-	case (errdefs.IsNotFound(backend.Err) || errdefs.IsConflict(backend.Err)) && dispatched:
-		return err
-	case errdefs.IsNotFound(backend.Err) || errdefs.IsConflict(backend.Err):
-		return classify(ErrInvalidRequest, err)
-	case errors.Is(backend.Err, context.Canceled) || errors.Is(backend.Err, context.DeadlineExceeded):
-		return err
-	}
-	return classify(ErrEnvironmentUnavailable, err)
-}
-
-// nativeCommands owns the native-command state and the blocking half of its
-// lifecycle: cancelling every call when the cluster terminates, fencing the
-// calls of one removed target and waiting for cancelled calls to return.
-// nativeState keeps the leaf-locked bookkeeping and never blocks while it
-// holds its lock; these methods block and so live here, calling nativeState
-// only for its bookkeeping. They take no other lock.
-type nativeCommands struct {
-	// calls is the bookkeeping of the running calls; see nativeState.
-	calls nativeState
-}
-
-// cancelAll refuses new native commands, cancels the running
-// ones and returns every tracked invocation. It takes only the native lock, so
-// Terminate calls it before it waits for the cluster mutex, which an
-// invocation's caller may hold.
-func (n *nativeCommands) cancelAll() []*nativeInvocation {
-	pending, clientCancel := n.calls.close()
-	if clientCancel != nil {
-		clientCancel()
-	}
-	for _, inv := range pending {
-		inv.cancel(errNativeTerminated)
-	}
-	return pending
-}
-
-// stopAll refuses new native commands, cancels the running
-// ones, waits until their calls have returned and stops the commands that
-// they could not confirm as stopped. It keeps those it cannot stop and returns
-// their errors.
-func (n *nativeCommands) stopAll(ctx context.Context) []error {
-	return n.waitStopped(ctx, n.cancelAll())
-}
-
-// fence closes admission and drains exactly one Docker instance before an OSD,
-// MON, MGR or MDS removal or a MON replacement. It never closes native admission:
-// unrelated targets and later distinct instances remain usable. An
-// unconfirmed stop stays tracked and the fence remains for retry. The caller
-// serializes the step under the cluster topology lock.
-func (n *nativeCommands) fence(ctx context.Context, id string) error {
-	if id == "" {
-		return invalidRequest("fencing native commands needs an identified container")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	pending := n.calls.fence(id)
-	for _, inv := range pending {
-		inv.cancel(errNativeTargetRemoved)
-	}
-	return errors.Join(n.waitStopped(ctx, pending)...)
-}
-
-func (n *nativeCommands) waitStopped(ctx context.Context, pending []*nativeInvocation) []error {
-	var errs []error
-	for _, inv := range pending {
-		// A canceled call returns within its own stop budget.
-		wait := time.NewTimer(NativeCommandStopTimeout + nativeInspectTimeout)
-		select {
-		case <-inv.done:
-			wait.Stop()
-		case <-wait.C:
-			errs = append(errs, fmt.Errorf("%s did not return after its cancellation", inv.label))
-			continue
-		case <-ctx.Done():
-			wait.Stop()
-			errs = append(errs, fmt.Errorf("wait for %s: %w", inv.label, ctx.Err()))
-			continue
-		}
-		if inv.marker == "" {
-			continue
-		}
-		if err := inv.stop(ctx); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		n.calls.forget(inv)
-	}
-	return errs
 }
