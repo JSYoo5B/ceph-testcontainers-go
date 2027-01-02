@@ -688,7 +688,7 @@ _, err := osd.AdminSocket(ctx, "config", "set", "debug_auth", "10/10")
 logs, err := osd.Logs(ctx)
 ```
 
-| Event | Tentacle and Umbrella | Squid |
+| Event | Squid from 19.2.6, Tentacle from 20.2.4, Umbrella | Earlier Squid and Tentacle patches |
 | --- | --- | --- |
 | Secrets held, one line each | `RKR(...).dump_rotating  id 3 <secret> expires <time>` | `auth:  id 3 <secret> expires <time>` after `auth: dump_rotating:` |
 | A client ticket accepted | `cephx: cephx_verify_authorizer: decoded service osd secret_id=3`, then `global_id=<client>` | `cephx: verify_authorizer decrypted service osd secret_id=3` |
@@ -702,8 +702,9 @@ logs, err := osd.Logs(ctx)
 - On Tentacle 20.2.4, a MON at `debug_auth` 10 also logs the session key and
   service secret of every ticket it builds; later patches were not checked. Do not raise a MON's `debug_auth`
   in a run whose logs you keep or upload.
-- On Tentacle, `ceph auth dump-keys --format json` lists the same secret IDs
-  and expirations under `rotating_secrets`. Squid has no such command.
+- On Squid from 19.2.6, Tentacle from 20.2.4 and Umbrella, `ceph auth dump-keys --format json`
+  lists the same secret IDs and expirations under `rotating_secrets`. Earlier
+  patches have no such command.
 
 To keep the first rejected authentication without any key, see the
 [first-failure recipe](messenger-client-fixtures.md#recipes-outside-this-module).

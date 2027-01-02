@@ -121,7 +121,7 @@ with opaque run-scoped labels and the epochs their issuer connection showed
 
 | Field | Source | Meaning |
 | --- | --- | --- |
-| `monitors` | `AdminSocket(ctx, "mon_status")` per expected MON | rank, state, election epoch, quorum, MonMap epoch, `auth_epoch` (Tentacle only) and FSID, without a MON session |
+| `monitors` | `AdminSocket(ctx, "mon_status")` per expected MON | rank, state, election epoch, quorum, MonMap epoch, `auth_epoch` (Squid from 19.2.6, Tentacle from 20.2.4 and Umbrella) and FSID, without a MON session |
 | `quorum_names` | `QuorumStatus` | the quorum as a MON session reports it |
 | `managers`, `managers_after` | `mgr dump`, `Managers`, container start times, MON `sessions` | each MGR's GID and container instance before and after collection, with beacon and module sessions split |
 | `native_controls` | `RunNativeCommand` of `ceph tell mgr.<name> version` for the target and the active MGR | whether a new client authenticates with its own ticket |
@@ -152,8 +152,8 @@ beyond the schema. Do not add `debug_auth` output, which prints keys (see
 [Observing Cephx keys from the daemon side](../guides/native-commands.md#observing-cephx-keys-from-the-daemon-side)).
 
 `TestAuthFirstFailureBundle` runs the recipe after one
-`auth wipe-rotating-service-keys` (Squid's MONs lack it, so the test collects
-without a wipe), with a native client using a wrong key, plus bundles with an
+`auth wipe-rotating-service-keys` (Squid before 19.2.6 and Tentacle before 20.2.4 lack it, so the test collects
+without a wipe there), with a native client using a wrong key, plus bundles with an
 exhausted budget and a truncated control. `TestAuthBundleRetainedFailure`
 replays a retained consumer failure, and `TestAuthBundleClassification`
 changes one fact at a time.
