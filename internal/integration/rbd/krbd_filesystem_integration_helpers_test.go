@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
@@ -1181,31 +1182,38 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		t.Fatalf("the journaled source keeps children %q", children)
 	}
 
-	// Every OSD op is delayed, so the clone's steps take seconds. As soon as
-	// the clone's image is listed under the reserved name, the cluster is
-	// paused: the clone cannot finish, and Run's deadline kills it before
-	// its reply. No reply ties what is under the reserved name to the
+	// Every OSD op is delayed, so the clone's steps take about a second each.
+	// The clone adds its name to the pool's directory after about 17 of them
+	// and has about 25 left, and all of them fit in the fixture's one-minute
+	// limit for an rbd command. As soon as an OSD reports that write, the
+	// cluster is paused: the clone cannot finish, and the limit kills it
+	// before its reply. No reply ties what is under the reserved name to the
 	// fixture, so Terminate reports it, leaves it as it is and releases the
 	// rest; the test removes it.
 	t.Run("lost clone reply", func(t *testing.T) {
-		fsMust(t, ctx, admin, "ceph config set osd osd_debug_inject_dispatch_delay_duration 1 && ceph config set osd osd_debug_inject_dispatch_delay_probability 1")
+		osds := clusteraccess.OSDs(t, cluster)
+		before, err := historicOps(ctx, osds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A full history drops the op with the shortest duration, which can be
+		// the newest one. The default of 20 ops would lose the clone's.
+		fsMust(t, ctx, admin, "ceph config set osd osd_op_history_size 1000 && ceph config set osd osd_debug_inject_dispatch_delay_duration 0.3 && ceph config set osd osd_debug_inject_dispatch_delay_probability 1")
 		unpause := func() {
-			fsMust(t, ctx, admin, "ceph osd unpause >/dev/null 2>&1; ceph config rm osd osd_debug_inject_dispatch_delay_probability && ceph config rm osd osd_debug_inject_dispatch_delay_duration")
+			fsMust(t, ctx, admin, "ceph osd unpause >/dev/null 2>&1; ceph config rm osd osd_debug_inject_dispatch_delay_probability && ceph config rm osd osd_debug_inject_dispatch_delay_duration && ceph config rm osd osd_op_history_size")
 		}
 		defer unpause()
 		short, stop := context.WithTimeout(ctx, 3*time.Minute)
-		created := make(chan string, 1)
+		defer stop()
+		watched := make(chan cloneWatch, 1)
 		go func() {
-			for short.Err() == nil {
-				code, out, err := tryRun(ctx, admin, "rbd ls "+fsPool+" | grep '^ctg-fs-'")
-				if err == nil && code == 0 {
-					if code, _, err := tryRun(ctx, admin, "ceph osd pause"); err != nil || code != 0 {
-						t.Errorf("pause the cluster: exit %d, %v", code, err)
-					}
-					created <- out
-					return
+			watched <- pauseAfterCloneName(short, osds, before, func() error {
+				code, out, err := tryRun(ctx, admin, "ceph osd pause 2>&1")
+				if err == nil && code != 0 {
+					err = fmt.Errorf("ceph osd pause exited %d: %s", code, out)
 				}
-			}
+				return err
+			})
 		}()
 		retained := false
 		m, err := runKRBDWithCleanup(t, short, cluster, fsConfig(cluster, identity, "child", cloneFilesystem("seed", "base")), func(ctx context.Context, m *krbd.Container) error {
@@ -1215,16 +1223,18 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 			}
 			return harness.TerminateKRBD(t, ctx, m)
 		})
+		ended := time.Now()
 		stop()
-		var reserved string
-		select {
-		case reserved = <-created:
-		case <-time.After(time.Minute):
-		}
+		watch := <-watched
 		unpause()
-		if m == nil || reserved != "ctg-fs-"+m.RecordID || m.Prepared.ID != "" || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("Run with a paused cluster returned %v; listed %q, prepared %+v", err, reserved, m)
+		t.Logf("KRBD_FS_CLONE_WATCH %s", watch.describe(ended))
+		if watch.named.IsZero() {
+			t.Fatalf("no OSD reported the clone's name before Run returned %v; %s", err, watch.describe(ended))
 		}
+		if watch.err != nil || m == nil || m.Prepared.ID != "" || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Run with a paused cluster returned %v, prepared %+v; %s", err, m, watch.describe(ended))
+		}
+		reserved := "ctg-fs-" + m.RecordID
 		if names := harness.ExecOutput(t, ctx, admin, "rbd", "ls", fsPool); !slices.Contains(strings.Fields(names), reserved) {
 			t.Fatalf("the clone %s that Run created is not listed after the failure: %s", reserved, names)
 		}
@@ -1292,6 +1302,90 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	if left := inventory.Unresolved(); len(left) != 0 {
 		t.Fatalf("the refusals left records: %+v", left)
 	}
+}
+
+// cloneWatch is what pauseAfterCloneName saw.
+type cloneWatch struct {
+	// checked is when an OSD first reported the fixture's check of the
+	// reserved name, which Run makes right before the clone. named is when
+	// one reported the clone's write to the pool's directory, and paused is
+	// when the pause after it returned.
+	checked, named, paused time.Time
+	// reads counts the reads of the OSDs' ops, and slowest is the longest.
+	reads   int
+	slowest time.Duration
+	err     error
+}
+
+// describe reports the times of w up to ended, when Run returned.
+func (w cloneWatch) describe(ended time.Time) string {
+	clone := "no OSD reported the check of the clone's name"
+	if !w.checked.IsZero() {
+		clone = fmt.Sprintf("the clone ended %s after the check of its name", ended.Sub(w.checked).Round(time.Millisecond))
+		if !w.named.IsZero() {
+			clone += fmt.Sprintf(", with the name seen after %s and the pause after %s", w.named.Sub(w.checked).Round(time.Millisecond), w.paused.Sub(w.checked).Round(time.Millisecond))
+		}
+	}
+	return fmt.Sprintf("%s; %d reads of the OSDs' ops took up to %s each, error %v", clone, w.reads, w.slowest.Round(time.Millisecond), w.err)
+}
+
+// pauseAfterCloneName calls pause once an OSD reports a finished write to the
+// RBD directory of fsPool that is not in before, and returns when ctx ends
+// otherwise. The admin socket answers without an OSD op, so a delay of the ops
+// does not slow these reads as it slows rbd ls.
+func pauseAfterCloneName(ctx context.Context, osds []*ceph.OSDContainer, before []string, pause func() error) cloneWatch {
+	var w cloneWatch
+	for {
+		start := time.Now()
+		ops, err := historicOps(ctx, osds)
+		if ctx.Err() != nil {
+			return w
+		}
+		w.reads, w.slowest = w.reads+1, max(w.slowest, time.Since(start))
+		if err != nil {
+			w.err = err
+			return w
+		}
+		for _, op := range ops {
+			if slices.Contains(before, op) {
+				continue
+			}
+			if w.checked.IsZero() && strings.Contains(op, ":::rbd_id.ctg-fs-") {
+				w.checked = time.Now()
+			}
+			if strings.Contains(op, ":::rbd_directory:head ") && strings.Contains(op, "+write+") {
+				w.named = time.Now()
+				w.err = pause()
+				w.paused = time.Now()
+				return w
+			}
+		}
+	}
+}
+
+// historicOps returns the descriptions of the finished ops that osds still
+// keep in their history.
+// Each names its client and request, so no two ops share one.
+func historicOps(ctx context.Context, osds []*ceph.OSDContainer) ([]string, error) {
+	var descriptions []string
+	for _, osd := range osds {
+		out, err := osd.AdminSocket(ctx, "dump_historic_ops")
+		if err != nil {
+			return nil, fmt.Errorf("osd.%d dump_historic_ops: %w", osd.ID, err)
+		}
+		var dump struct {
+			Ops []struct {
+				Description string `json:"description"`
+			} `json:"ops"`
+		}
+		if err := json.Unmarshal(out, &dump); err != nil {
+			return nil, fmt.Errorf("osd.%d dump_historic_ops: %w", osd.ID, err)
+		}
+		for _, op := range dump.Ops {
+			descriptions = append(descriptions, op.Description)
+		}
+	}
+	return descriptions, nil
 }
 
 // withFormatterMode returns a copy of f that uses the fs helper in mode.
