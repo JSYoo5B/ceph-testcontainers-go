@@ -237,14 +237,18 @@ contract 1, which `ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1` has.
 | Mode | What Run returns | What the image holds |
 | --- | --- | --- |
 | `FormatterNormal` (zero) | the mounted volume | the filesystem |
-| `FormatterFailBefore` | an error that matches `ceph.ErrNativeFailure` | zeros |
-| `FormatterFailAfter` | an error that matches `ceph.ErrNativeFailure` | the whole filesystem, never mounted |
+| `FormatterFailBefore` | a `*ceph.NativeFailure` of `fs-format` with `ExitCode` 70 | zeros |
+| `FormatterFailAfter` | a `*ceph.NativeFailure` of `fs-format` with `ExitCode` 70 | the whole filesystem, never mounted |
 | `FormatterStall` | the error of the ended context, or of `Timeout` | zeros |
 
 Run refuses an unknown mode or a mode with `Source` (`ceph.ErrInvalidRequest`)
-and a helper without the mode (`ceph.ErrImageCapability`) before it creates the
-image. It never formats normally instead. The error cannot tell the two failures
-apart, so read the image or `volume.Device` before `Terminate`.
+and a helper without the mode or a tool that it needs (`ceph.ErrImageCapability`)
+before it creates the image. It never formats normally instead.
+
+Check the exit code with `errors.As`. Any other code also matches
+`ceph.ErrNativeFailure`, but means that the formatter failed on its own. Exit code
+70 cannot tell the two injected failures apart, so read the image or
+`volume.Device` before `Terminate`.
 
 After a fault Run also returns the partial fixture, with the image in `Prepared`
 and the mapping in `Device`, but without a mount. `Terminate` releases both.

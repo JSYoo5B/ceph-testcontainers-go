@@ -830,15 +830,15 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 	t.Run("cancellation beside another formatter", func(t *testing.T) {
 		first := stallFormatter(t, ctx, cluster, identity, "first", freshFilesystem())
 		second := stallFormatter(t, ctx, cluster, identity, "second", freshFilesystem())
-		if slices.Equal(first.formatters, second.formatters) || len(second.formatters) != 2 {
-			t.Fatalf("the stalled formatters are %v, then %v, want one and then two", first.formatters, second.formatters)
+		// Both stall here. check looks the second formatter up after the
+		// first one was cancelled, so finding the same container again
+		// shows that it stayed.
+		both := stalledFormatters(t, ctx)
+		firstID, firstDevice := first.check(t, ctx, cluster, admin)
+		secondID, secondDevice := second.check(t, ctx, cluster, admin)
+		if firstID == secondID || both[firstDevice] != firstID || both[secondDevice] != secondID {
+			t.Fatalf("the formatters were %s on %s and %s on %s, both stalled as %v", firstID, firstDevice, secondID, secondDevice, both)
 		}
-		own := first.formatters[0]
-		first.check(t, ctx, cluster, admin)
-		if left := runningFormatters(t, ctx); len(left) != 1 || left[0] == own {
-			t.Fatalf("after the first cancellation %v run, want only the second formatter of %v", left, second.formatters)
-		}
-		second.check(t, ctx, cluster, admin)
 	})
 
 	// Terminate unmounts and unmaps, moves the image to the trash and then
@@ -1313,6 +1313,13 @@ func withFormatterMode(t *testing.T, f krbd.Filesystem, mode krbd.FormatterMode)
 	return nil
 }
 
+// injectedFault reports whether err is the failure that fs-format injects. Any
+// other exit code means that the request or the format itself failed.
+func injectedFault(err error) bool {
+	var failure *ceph.NativeFailure
+	return errors.As(err, &failure) && failure.Program == "fs-format" && failure.ExitCode == 70
+}
+
 // checkFormatterFaults runs every fault mode for one filesystem. It reads the
 // mapped device independently of the fixture before Terminate, because the
 // error alone cannot tell a blank device from a formatted one, and requires
@@ -1323,7 +1330,7 @@ func checkFormatterFaults(t *testing.T, ctx context.Context, cluster *ceph.Conta
 		faulty := withFormatterMode(t, fresh, mode)
 		checkFilesystemPreflight(t, ctx, cluster, faulty, preflight.StateObserved)
 		m, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "faulted", faulty))
-		if !errors.Is(err, ceph.ErrNativeFailure) || m == nil || m.Device.ClientID == "" {
+		if !injectedFault(err) || m == nil || m.Device.ClientID == "" {
 			t.Fatalf("Run with the formatter mode %s returned %v", mode, err)
 		}
 		t.Logf("KRBD_FS_FAULT %s %s: %v", kind, mode, err)
@@ -1363,9 +1370,11 @@ func requireBlank(t *testing.T, ctx context.Context, path string) {
 	fsMust(t, ctx, reader, `size=$(blockdev --getsize64 /dev/xvdc) && test "$size" -gt 0 && cmp -n "$size" /dev/xvdc /dev/zero`)
 }
 
-// runningFormatters returns the running containers of the fs helper whose
-// fs-format has started, by ID.
-func runningFormatters(t *testing.T, ctx context.Context) []string {
+// stalledFormatters maps the engine path of the device that each stalled
+// formatter holds to the ID of its container. Every mapping has its own
+// device, so other users of the fs helper cannot be mistaken for a formatter
+// of this test.
+func stalledFormatters(t *testing.T, ctx context.Context) map[string]string {
 	t.Helper()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
@@ -1376,24 +1385,44 @@ func runningFormatters(t *testing.T, ctx context.Context) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
+	formatters := map[string]string{}
 	for _, ctr := range list.Items {
-		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
+		inspected, err := docker.ContainerInspect(ctx, ctr.ID, mobycl.ContainerInspectOptions{})
 		if errdefs.IsNotFound(err) {
 			continue // Removed since the list.
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
+		if host := inspected.Container.HostConfig; host == nil || len(host.Devices) != 1 {
+			continue
+		}
+		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
+		if err != nil {
+			continue // It ended since the inspection.
+		}
 		for _, process := range top.Processes {
 			if strings.Contains(strings.Join(process, " "), "fs-format --mode stall") {
-				ids = append(ids, ctr.ID)
+				formatters[inspected.Container.HostConfig.Devices[0].PathOnHost] = ctr.ID
 				break
 			}
 		}
 	}
-	slices.Sort(ids)
-	return ids
+	return formatters
+}
+
+// requireContainerGone requires the engine to know no container id, running
+// or stopped.
+func requireContainerGone(t *testing.T, ctx context.Context, id string) {
+	t.Helper()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = docker.Close() }()
+	if _, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
+		t.Fatalf("the formatter %s is still there, or that is unknown: %v", id, err)
+	}
 }
 
 // stalledRun is a Run whose formatter reported its stall.
@@ -1403,8 +1432,6 @@ type stalledRun struct {
 	// fixture and err are set when done is closed.
 	fixture *krbd.Container
 	err     error
-	// formatters run when this one had stalled, its own included.
-	formatters []string
 }
 
 // stallFormatter starts Run with a stalling formatter and returns once that
@@ -1436,18 +1463,15 @@ func stallFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 		}
 		t.Fatalf("Run ended before its formatter stalled: %v", run.err)
 	}
-	run.formatters = runningFormatters(t, ctx)
-	if len(run.formatters) == 0 {
-		t.Fatal("the formatter reported a stall, but none runs")
-	}
 	return run
 }
 
 // check cancels the stalled Run and requires its formatter to be gone, its
-// device to be blank and Terminate to release the partial fixture.
-func (run *stalledRun) check(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container) {
+// device to be blank and Terminate to release the partial fixture. It returns
+// the ID of that formatter and the path of its device.
+func (run *stalledRun) check(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container) (string, string) {
 	t.Helper()
-	before := runningFormatters(t, ctx)
+	before := stalledFormatters(t, ctx)
 	run.cancel()
 	<-run.done
 	m, err := run.fixture, run.err
@@ -1455,13 +1479,16 @@ func (run *stalledRun) check(t *testing.T, ctx context.Context, cluster *ceph.Co
 		t.Fatalf("Run cancelled during the stall returned %v", err)
 	}
 	t.Logf("KRBD_FS_FAULT stall: %v", err)
-	if after := runningFormatters(t, ctx); len(after) != len(before)-1 {
-		t.Fatalf("the formatters %v run after the cancellation, %v before it", after, before)
+	formatter := before[m.Device.Path]
+	if formatter == "" {
+		t.Fatalf("no formatter stalled on %s before the cancellation: %v", m.Device.Path, before)
 	}
+	requireContainerGone(t, ctx, formatter)
 	requireUnmounted(t, ctx, cluster, admin, m)
 	requireBlank(t, ctx, m.Device.Path)
 	if err := m.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	requireReleased(t, ctx, cluster, admin, m)
+	return formatter, m.Device.Path
 }

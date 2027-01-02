@@ -356,7 +356,10 @@ func ExampleFormatterMode() {
 	if volume != nil {
 		defer cleanup(volume)
 	}
-	if !errors.Is(err, ceph.ErrNativeFailure) {
+	// fs-format exits 70 for an injected failure only. Any other code means
+	// that the format itself failed, so the device holds no filesystem to rely on.
+	var failure *ceph.NativeFailure
+	if !errors.As(err, &failure) || failure.Program != "fs-format" || failure.ExitCode != 70 || volume == nil {
 		panic(fmt.Sprintf("want the injected failure, got %v", err))
 	}
 	fmt.Println("formatted but reported as failed:", volume.Device.Path)

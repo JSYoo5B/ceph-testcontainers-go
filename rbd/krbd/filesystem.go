@@ -29,10 +29,11 @@ const (
 	// FormatterNormal is the zero value: the matching mkfs tool formats the image.
 	FormatterNormal FormatterMode = ""
 	// FormatterFailBefore fails before the first write, so the image stays
-	// blank. Run returns an error that matches ceph.ErrNativeFailure.
+	// blank. Run returns a *ceph.NativeFailure of fs-format with ExitCode 70.
+	// Another exit code means that the formatter failed on its own.
 	FormatterFailBefore FormatterMode = "fail-before"
 	// FormatterFailAfter writes the whole filesystem and then fails. Run
-	// returns an error that matches ceph.ErrNativeFailure.
+	// returns the same failure as for FormatterFailBefore.
 	FormatterFailAfter FormatterMode = "fail-after"
 	// FormatterStall waits before the first write until the context of Run
 	// ends or Config.Timeout passes, and Run returns that error. The image stays
