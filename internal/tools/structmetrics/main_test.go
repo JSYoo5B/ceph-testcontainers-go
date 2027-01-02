@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -196,8 +197,33 @@ func TestLocationsAreModuleRelativeAndOutputIsDeterministic(t *testing.T) {
 	if first != second {
 		t.Fatalf("package order or repetition changed the output:\n%s\n%s", first, second)
 	}
-	if strings.Contains(first, root) || strings.Contains(first, `"null"`) {
+	if strings.Contains(first, root) {
 		t.Fatalf("output leaks the checkout path:\n%s", first)
+	}
+	// A list without entries is [], never null.
+	var report struct {
+		Scope      map[string]any   `json:"scope"`
+		Unmeasured any              `json:"unmeasured_packages"`
+		Packages   any              `json:"packages"`
+		Owners     []map[string]any `json:"owners"`
+	}
+	if err := json.Unmarshal([]byte(first), &report); err != nil {
+		t.Fatal(err)
+	}
+	lists := map[string]any{
+		"scope.measure": report.Scope["measure"], "scope.exclusions": report.Scope["exclusions"], "scope.caveats": report.Scope["caveats"],
+		"unmeasured_packages": report.Unmeasured, "packages": report.Packages,
+	}
+	if len(report.Owners) == 0 {
+		t.Fatalf("no owners:\n%s", first)
+	}
+	for _, owner := range report.Owners {
+		lists[fmt.Sprintf("locations of %v", owner["owner"])] = owner["locations"]
+	}
+	for name, value := range lists {
+		if _, ok := value.([]any); !ok {
+			t.Errorf("%s is %v, want a list", name, value)
+		}
 	}
 	if !strings.Contains(first, `"b/x.go:4"`) || strings.Index(first, `"a.A"`) > strings.Index(first, `"b.B"`) {
 		t.Fatalf("locations or order wrong:\n%s", first)

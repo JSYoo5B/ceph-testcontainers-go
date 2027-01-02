@@ -60,13 +60,7 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=35,check=Tr
 					// A failed multi-command application may still own a partial
 					// override. The handle is never nil and a refused call returns a
 					// no-op one, so register its restoration before checking the error.
-					t.Cleanup(func() {
-						restoreCtx, restoreCancel := context.WithTimeout(context.Background(), time.Minute)
-						defer restoreCancel()
-						if err := handle.Restore(restoreCtx); err != nil {
-							t.Errorf("restore full ratios: %v", err)
-						}
-					})
+					harness.RestoreOnCleanup(t, "full ratios", handle)
 					if err != nil {
 						t.Fatal("apply full ratios", err)
 					}

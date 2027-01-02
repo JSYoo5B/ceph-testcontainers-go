@@ -112,13 +112,7 @@ func TestImmutableObjectCache(t *testing.T) {
 	// reply the client received before a marker is logged before that
 	// marker's reply.
 	level, err := override.SetDebugLevel(ctx, cluster, override.DebugLevelSetting{Daemon: fmt.Sprintf("osd.%d", osds[0].ID), Name: "debug_ms", Level: "1/5"})
-	t.Cleanup(func() {
-		restoreCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := level.Restore(restoreCtx); err != nil {
-			t.Errorf("restore debug_ms of osd.%d: %v", osds[0].ID, err)
-		}
-	})
+	harness.RestoreOnCleanup(t, fmt.Sprintf("debug_ms of osd.%d", osds[0].ID), level)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ var peerDelay = func() NetworkProfile {
 	return delay
 }()
 
-// link returns osd-0's endpoint in the model.
+// eth0 returns the eth0 endpoint of container id in the model.
 func (n *fakeNetem) eth0(id string) *fakeLink {
 	n.mu.Lock()
 	defer n.mu.Unlock()

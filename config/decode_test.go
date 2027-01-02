@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 )
 
 func example(t *testing.T, name string) []byte {
@@ -19,31 +21,65 @@ func example(t *testing.T, name string) []byte {
 	return b
 }
 
-func TestDocuments(t *testing.T) {
-	for _, name := range []string{"minimal", "hosts", "quorum", "volumes"} {
-		d, _, err := parse(example(t, name))
+// Each example file stands for Go options. A setting of the file that the case
+// does not name fails the comparison. TestEquivalentDocuments compares the
+// other formats of the same example.
+func TestExampleSettings(t *testing.T) {
+	// goOptions are the configurations that decode passes to the Go options.
+	type goOptions struct {
+		cluster ceph.ClusterConfig
+		zones   ceph.ZoneConfig
+		network ceph.NetworkConfig
+		rest    document
+	}
+	pointer := func(s string) *string { return &s }
+	hosts := ceph.ClusterConfig{}.WithMonitorCount(3).
+		WithInitialOSDs(ceph.OSDConfig{Host: "h1"}, ceph.OSDConfig{Host: "h2"}, ceph.OSDConfig{Host: "h3"}).
+		WithPoolDefaults(3, 2).WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados", FailureDomain: "host"})
+	regions := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).
+		WithInitialOSDs(ceph.OSDConfig{Host: "east-1", Zone: "east"}, ceph.OSDConfig{Host: "west-1", Zone: "west"}, ceph.OSDConfig{Host: "central-1", Zone: "central"}).
+		WithPoolDefaults(3, 2).WithPools(ceph.PoolConfig{Name: "regional", Application: "rados", FailureDomain: "zone"})
+	zones := ceph.ZoneConfig{}.WithZones("east", "west", "central").WithQuorumZone("central").
+		WithHelperImage("ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1").
+		WithMonitorZones(ceph.DaemonZone{Name: "a", Zone: "east"}, ceph.DaemonZone{Name: "b", Zone: "west"}, ceph.DaemonZone{Name: "c", Zone: "central"}).
+		WithManagerZones(ceph.DaemonZone{Name: "a", Zone: "east"}, ceph.DaemonZone{Name: "b", Zone: "west"}).
+		WithMDSZones(ceph.DaemonZone{Name: "a", Zone: "east"}, ceph.DaemonZone{Name: "tc-cephfs-1", Zone: "west"}).
+		WithGatewayZones(ceph.DaemonZone{Name: "edge", Zone: "west"})
+	for name, want := range map[string]goOptions{
+		"minimal": {},
+		"quorum":  {cluster: ceph.ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs()},
+		"hosts":   {cluster: hosts},
+		"volumes": {rest: document{RBD: []ceph.PoolConfig{{Name: "volumes"}}}},
+		"regions": {
+			cluster: regions, zones: zones,
+			network: ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressIPv4).WithSeparateClusterNetwork(),
+			rest: document{
+				StartupTimeout: pointer("6m"),
+				ConfigFiles:    []struct{ Text, Ref *string }{{Text: pointer("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n")}},
+				CephFS:         []cephfs.Config{{StandbyMDS: 1, StandbyReplay: true}},
+				RGW:            []gateway{{}, {Name: "edge"}},
+			},
+		},
+	} {
+		d, root, err := parse(example(t, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		switch name {
-		case "minimal":
-			if d.OSDs != nil || d.Managers != nil || d.Monitors != nil || d.RBD != nil {
-				t.Fatal(d)
-			}
-		case "hosts":
-			if *d.Monitors != 3 || d.OSDs.Layout[1].Host != "h2" || d.PoolDefaults.Replicas != 3 || d.PoolDefaults.MinSize != 2 || d.Pools[0].FailureDomain != "host" {
-				t.Fatal(d)
-			}
-		case "quorum":
-			if !*d.Managers.None || !*d.OSDs.None {
-				t.Fatal(d)
-			}
-		case "volumes":
-			if d.RBD[0].Name != "volumes" {
-				t.Fatal(d)
-			}
+		got := goOptions{cluster: d.cluster(), zones: d.zones(), rest: d.document}
+		if got.network, err = d.Network.config(root); err != nil {
+			t.Fatal(err)
+		}
+		r := &got.rest
+		r.Version, r.Network = 0, network{}
+		r.Monitors, r.Managers, r.OSDs, r.PoolDefaults, r.Pools = nil, nil, nil, nil, nil
+		r.Zones = document{}.Zones
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: settings %+v, want %+v", name, got, want)
 		}
 	}
+}
+
+func TestDocuments(t *testing.T) {
 	b := []byte(`{"Version":1,"Pools":[],"RBD":[],"OSDs":{"Layout":[{"Host":"a"},{"Host":"b"},{"Host":"c"}]},"CephFS":[{"AdditionalDataPools":[{"Name":"archive","ErasureCode":{"K":2,"M":1,"AllowOverwrites":true}}]}],"RGW":[{"SkipUserCreation":true}]}`)
 	opt, err := Decode(b)
 	if err != nil {

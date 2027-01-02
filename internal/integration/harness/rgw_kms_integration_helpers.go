@@ -127,13 +127,7 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 	}
 	for _, setting := range settings {
 		change, err := override.SetConfig(ctx, cluster, setting)
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-			defer stop()
-			if err := change.Restore(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		RestoreOnCleanup(t, setting.Name, change)
 		if err != nil {
 			t.Fatal(err)
 		}

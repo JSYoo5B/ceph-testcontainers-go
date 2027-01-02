@@ -53,13 +53,7 @@ func TestMGRModules(t *testing.T) {
 			apply := func(name string, enabled bool) *override.MGRModuleHandle {
 				t.Helper()
 				change, err := override.SetMGRModule(ctx, cluster, name, enabled)
-				t.Cleanup(func() {
-					cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Minute)
-					defer cleanupCancel()
-					if err := change.Restore(cleanupCtx); err != nil {
-						t.Errorf("restore manager module: %v", err)
-					}
-				})
+				harness.RestoreOnCleanup(t, "manager module", change)
 				if err != nil {
 					t.Fatal(err)
 				}

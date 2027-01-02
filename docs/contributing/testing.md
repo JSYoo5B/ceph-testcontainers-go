@@ -591,6 +591,10 @@ cluster per network mode for the pool-level RADOS cases.
 - Bound each phase with `context.WithTimeout(t.Context(), ...)`. In
   `t.Cleanup`, derive from `context.Background()`, because `t.Context()` is
   already cancelled. See [Contexts and cleanup](../guides/contexts-and-cleanup.md).
+- Undo a change with `harness.RestoreOnCleanup(t, "noout", handle)`, and a fixture
+  with `harness.TerminateOnCleanup`, before checking the error of the call that
+  returned it. Both have their own time limit, skip a nil handle and fail the test
+  when the undo fails.
 - Prove the effect with a real client: bytes read back, a denied request, an
   arrived replica. A CLI exit code alone is not evidence.
   `harness.ExecCommand(t, ctx, client, args...)` fails the test on a non-zero exit. See

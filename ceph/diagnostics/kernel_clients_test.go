@@ -315,26 +315,31 @@ func TestCollectKernelClientsDistinguishesKernelStates(t *testing.T) {
 		record, reply string
 		state         KernelClientState
 		status        KernelObservationStatus
+		// recordError is part of the error of the owner record observation.
+		recordError string
+		// currentImage is the mapped image, when it is not the recorded one.
+		currentImage string
 	}{
-		"replaced device": {mapRecord, fmt.Sprintf(`{"status":"ok","state":"replaced","current":%s,"record":%s}`, device, mappingRecordJSON("confirmed")),
-			KernelClientReplaced, KernelObserved},
-		"absent device":   {mapRecord, fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("confirmed")), KernelClientAbsent, KernelObserved},
-		"unconfirmed map": {mapRecord, fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("intent")), KernelClientUnconfirmed, KernelObserved},
-		"retired record":  {mapRecord, `{"status":"ok","state":"absent"}`, KernelClientUnrecorded, KernelObserved},
-		"undecodable identity": {mapRecord, fmt.Sprintf(`{"status":"ok","state":"present","current":null,"record":%s}`,
-			strings.Replace(mappingRecordJSON("confirmed"), `"major":251`, `"major":"251"`, 1)), KernelClientUnknown, KernelFailed},
-		"undecodable current": {mountRecord, fmt.Sprintf(`{"status":"ok","state":"present","current":{"mount_id":812},"record":%s}`, mountRecordJSON()),
-			KernelClientPresent, KernelFailed},
-		"unreadable":       {mapRecord, `{"status":"refused","kind":"environment","message":"the owner record cannot be read"}`, KernelClientUnknown, KernelFailed},
-		"engine lock held": {mapRecord, `{"status":"refused","kind":"pending","message":"another kernel client command holds the engine lock"}`, KernelClientPending, KernelFailed},
-		"kernel unreadable": {mapRecord, `{"status":"refused","kind":"environment","message":"kernel client state cannot be read"}`,
-			KernelClientUnknown, KernelFailed},
-		"covered mount": {mountRecord, fmt.Sprintf(`{"status":"ok","state":"covered","current":{"mount_id":"812","dev":"0:91","point":"/run/ctg-kernel-clients/mounts/x","fstype":"ceph"},"record":%s}`,
-			mountRecordJSON()), KernelClientCovered, KernelObserved},
-		"displaced mount": {mountRecord, fmt.Sprintf(`{"status":"ok","state":"displaced","current":{"mount_id":"812","dev":"0:91","point":"/elsewhere","fstype":"ceph"},"record":%s}`,
-			mountRecordJSON()), KernelClientDisplaced, KernelObserved},
-		"held mount": {mountRecord, fmt.Sprintf(`{"status":"ok","state":"held","current":null,"holders":[{"namespace":"mnt:[1]","pid":1,"command":"sh","points":["/data"]}],"record":%s}`,
-			mountRecordJSON()), KernelClientHeld, KernelObserved},
+		"replaced device": {record: mapRecord, reply: fmt.Sprintf(`{"status":"ok","state":"replaced","current":%s,"record":%s}`, device, mappingRecordJSON("confirmed")),
+			state: KernelClientReplaced, status: KernelObserved, currentImage: "intruder"},
+		"absent device":   {record: mapRecord, reply: fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("confirmed")), state: KernelClientAbsent, status: KernelObserved},
+		"unconfirmed map": {record: mapRecord, reply: fmt.Sprintf(`{"status":"ok","state":"absent","current":null,"record":%s}`, mappingRecordJSON("intent")), state: KernelClientUnconfirmed, status: KernelObserved},
+		"retired record":  {record: mapRecord, reply: `{"status":"ok","state":"absent"}`, state: KernelClientUnrecorded, status: KernelObserved},
+		"undecodable identity": {record: mapRecord, reply: fmt.Sprintf(`{"status":"ok","state":"present","current":null,"record":%s}`,
+			strings.Replace(mappingRecordJSON("confirmed"), `"major":251`, `"major":"251"`, 1)), state: KernelClientUnknown, status: KernelFailed},
+		"undecodable current": {record: mountRecord, reply: fmt.Sprintf(`{"status":"ok","state":"present","current":{"mount_id":812},"record":%s}`, mountRecordJSON()),
+			state: KernelClientPresent, status: KernelFailed},
+		"unreadable": {record: mapRecord, reply: `{"status":"refused","kind":"environment","message":"the owner record cannot be read"}`, state: KernelClientUnknown, status: KernelFailed,
+			recordError: "the owner record cannot be read"},
+		"engine lock held": {record: mapRecord, reply: `{"status":"refused","kind":"pending","message":"another kernel client command holds the engine lock"}`, state: KernelClientPending, status: KernelFailed},
+		"kernel unreadable": {record: mapRecord, reply: `{"status":"refused","kind":"environment","message":"kernel client state cannot be read"}`,
+			state: KernelClientUnknown, status: KernelFailed},
+		"covered mount": {record: mountRecord, reply: fmt.Sprintf(`{"status":"ok","state":"covered","current":{"mount_id":"812","dev":"0:91","point":"/run/ctg-kernel-clients/mounts/x","fstype":"ceph"},"record":%s}`,
+			mountRecordJSON()), state: KernelClientCovered, status: KernelObserved},
+		"displaced mount": {record: mountRecord, reply: fmt.Sprintf(`{"status":"ok","state":"displaced","current":{"mount_id":"812","dev":"0:91","point":"/elsewhere","fstype":"ceph"},"record":%s}`,
+			mountRecordJSON()), state: KernelClientDisplaced, status: KernelObserved},
+		"held mount": {record: mountRecord, reply: fmt.Sprintf(`{"status":"ok","state":"held","current":null,"holders":[{"namespace":"mnt:[1]","pid":1,"command":"sh","points":["/data"]}],"record":%s}`,
+			mountRecordJSON()), state: KernelClientHeld, status: KernelObserved},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := presentEngine()
@@ -347,10 +352,10 @@ func TestCollectKernelClientsDistinguishesKernelStates(t *testing.T) {
 			if target.State != c.state || observation(t, target, kernelSourceRecord).Status != c.status {
 				t.Fatalf("state %s / %+v, want %s / %s", target.State, target.Observations, c.state, c.status)
 			}
-			if name == "unreadable" && !strings.Contains(observation(t, target, kernelSourceRecord).Error, "the owner record cannot be read") {
+			if !strings.Contains(observation(t, target, kernelSourceRecord).Error, c.recordError) {
 				t.Fatalf("an unreadable owner record is not reported as such: %+v", target.Observations)
 			}
-			if name == "replaced device" && (target.CurrentRBDMapping == nil || target.CurrentRBDMapping.Image != "intruder" || target.RecordedRBDMapping.Image != "volume") {
+			if c.currentImage != "" && (target.CurrentRBDMapping == nil || target.CurrentRBDMapping.Image != c.currentImage || target.RecordedRBDMapping.Image != "volume") {
 				t.Fatalf("a replaced device reports the current mapping apart from the recorded one: %+v", target)
 			}
 		})

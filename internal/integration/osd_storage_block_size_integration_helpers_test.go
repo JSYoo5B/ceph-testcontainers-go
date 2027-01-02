@@ -24,7 +24,15 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
+type smallOSDCase struct {
+	size               int64
+	ram, skipBenchmark bool
+	// recovery also restarts both OSDs, backfills a third and drains the first.
+	recovery bool
+}
+
+func testSmallOSDBlockSize(t *testing.T, tc smallOSDCase) {
+	size, ram, skipBenchmark := tc.size, tc.ram, tc.skipBenchmark
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	started := time.Now()
@@ -136,84 +144,86 @@ func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
 		t.Fatal("original pool identity unavailable", err)
 	}
 	smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "seed")
-	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	grace := 3 * time.Second
-	for _, osd := range initial {
-		if err := osd.Stop(ctx, &grace); err != nil {
+	if tc.recovery {
+		noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	osdMemoryWaitState(t, ctx, cluster, false)
-	for _, osd := range initial {
-		if osdMemoryInspect(t, ctx, docker.Client, osd.GetContainerID()).State.Running {
-			t.Fatal("original OSD remains running")
+		grace := 3 * time.Second
+		for _, osd := range initial {
+			if err := osd.Stop(ctx, &grace); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	if ram {
-		stopped := osdMemoryInspect(t, ctx, docker.Client, keeper.ID)
-		if !stopped.State.Running || stopped.State.StartedAt != keeper.State.StartedAt {
-			t.Fatal("stopping both OSDs lost the original RAM keeper")
+		osdMemoryWaitState(t, ctx, cluster, false)
+		for _, osd := range initial {
+			if osdMemoryInspect(t, ctx, docker.Client, osd.GetContainerID()).State.Running {
+				t.Fatal("original OSD remains running")
+			}
 		}
-	}
-	for _, osd := range initial {
-		if err := osd.Start(ctx); err != nil {
+		if ram {
+			stopped := osdMemoryInspect(t, ctx, docker.Client, keeper.ID)
+			if !stopped.State.Running || stopped.State.StartedAt != keeper.State.StartedAt {
+				t.Fatal("stopping both OSDs lost the original RAM keeper")
+			}
+		}
+		for _, osd := range initial {
+			if err := osd.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		osdMemoryWaitState(t, ctx, cluster, true)
+		if err := noout.Restore(ctx); err != nil {
 			t.Fatal(err)
 		}
-	}
-	osdMemoryWaitState(t, ctx, cluster, true)
-	if err := noout.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
-		t.Fatal("small-device restart did not recover", err)
-	}
-	if !maps.Equal(identities, osdMemoryIdentities(t, ctx, cluster)) {
-		t.Fatal("same-device restart changed native UUIDs")
-	}
-	for _, osd := range initial {
-		if initialCIDs[osd.ID] != osd.GetContainerID() {
-			t.Fatal("same-device restart replaced a container")
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal("small-device restart did not recover", err)
 		}
-		smallOSDLogicalSize(t, ctx, docker.Client, cluster, osd, size, fsid, identities[osd.ID], skipBenchmark)
-	}
-	smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "same-osds-restarted")
-	added, err := cluster.AddOSD(ctx)
-	if err != nil || added == nil {
-		t.Fatal("small-device third OSD failed", err)
-	}
-	owned[added.GetContainerID()] = true
-	smallOSDLogicalSize(t, ctx, docker.Client, cluster, added, size, fsid, osdMemoryIdentities(t, ctx, cluster)[added.ID], skipBenchmark)
-	if ram {
-		freshVolume, freshKeeper := smallOSDRAMBacking(t, ctx, docker.Client, cluster, clusteraccess.OSDs(t, cluster), ramCap)
-		if freshVolume != volume || freshKeeper.ID != keeper.ID || freshKeeper.State.StartedAt != keeper.State.StartedAt {
-			t.Fatal("third OSD replaced the shared RAM storage")
+		if !maps.Equal(identities, osdMemoryIdentities(t, ctx, cluster)) {
+			t.Fatal("same-device restart changed native UUIDs")
 		}
+		for _, osd := range initial {
+			if initialCIDs[osd.ID] != osd.GetContainerID() {
+				t.Fatal("same-device restart replaced a container")
+			}
+			smallOSDLogicalSize(t, ctx, docker.Client, cluster, osd, size, fsid, identities[osd.ID], skipBenchmark)
+		}
+		smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "same-osds-restarted")
+		added, err := cluster.AddOSD(ctx)
+		if err != nil || added == nil {
+			t.Fatal("small-device third OSD failed", err)
+		}
+		owned[added.GetContainerID()] = true
+		smallOSDLogicalSize(t, ctx, docker.Client, cluster, added, size, fsid, osdMemoryIdentities(t, ctx, cluster)[added.ID], skipBenchmark)
+		if ram {
+			freshVolume, freshKeeper := smallOSDRAMBacking(t, ctx, docker.Client, cluster, clusteraccess.OSDs(t, cluster), ramCap)
+			if freshVolume != volume || freshKeeper.ID != keeper.ID || freshKeeper.State.StartedAt != keeper.State.StartedAt {
+				t.Fatal("third OSD replaced the shared RAM storage")
+			}
+		}
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal("small-device backfill did not recover", err)
+		}
+		osdMemoryPlacement(t, ctx, cluster, fsid, poolState.ID, pool.Name, added.ID, -1)
+		smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "third-osd-backfill")
+		original := initial[0]
+		if err := original.Remove(ctx); err != nil {
+			t.Fatal("small-device drain failed", err)
+		}
+		if _, err := docker.Client.ContainerInspect(ctx, original.GetContainerID(), mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
+			t.Fatal("original small-device container remains", err)
+		}
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal("small-device post-drain recovery failed", err)
+		}
+		osdMemoryPlacement(t, ctx, cluster, fsid, poolState.ID, pool.Name, added.ID, original.ID)
+		current := osdMemoryIdentities(t, ctx, cluster)
+		if len(current) != 2 || current[initial[1].ID] != identities[initial[1].ID] {
+			t.Fatal("drain changed original survivor identity")
+		}
+		smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "original-drained")
 	}
-	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
-		t.Fatal("small-device backfill did not recover", err)
-	}
-	osdMemoryPlacement(t, ctx, cluster, fsid, poolState.ID, pool.Name, added.ID, -1)
-	smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "third-osd-backfill")
-	original := initial[0]
-	if err := original.Remove(ctx); err != nil {
-		t.Fatal("small-device drain failed", err)
-	}
-	if _, err := docker.Client.ContainerInspect(ctx, original.GetContainerID(), mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
-		t.Fatal("original small-device container remains", err)
-	}
-	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
-		t.Fatal("small-device post-drain recovery failed", err)
-	}
-	osdMemoryPlacement(t, ctx, cluster, fsid, poolState.ID, pool.Name, added.ID, original.ID)
-	current := osdMemoryIdentities(t, ctx, cluster)
-	if len(current) != 2 || current[initial[1].ID] != identities[initial[1].ID] {
-		t.Fatal("drain changed original survivor identity")
-	}
-	smallOSDData(t, ctx, cluster, fsid, pool.Name, poolState.ID, "original-drained")
-	t.Logf("SMALL_OSD_FUNCTIONAL fsid=%s logical_block_bytes=%d ram=%t ram_cap_bytes=%d skip_benchmark=%t payload_bytes=%d replicas=2 restart_same_cids=true restart_same_uuids=true original_drained=true seconds=%.3f", fsid, size, ram, ramCap, skipBenchmark, 8<<20, time.Since(started).Seconds())
+	t.Logf("SMALL_OSD_FUNCTIONAL fsid=%s logical_block_bytes=%d ram=%t ram_cap_bytes=%d skip_benchmark=%t payload_bytes=%d replicas=2 restart_backfill_drain=%t seconds=%.3f", fsid, size, ram, ramCap, skipBenchmark, 8<<20, tc.recovery, time.Since(started).Seconds())
 	cleanup, done := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer done()
 	if err := cluster.Terminate(cleanup); err != nil {

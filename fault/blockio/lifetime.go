@@ -75,9 +75,6 @@ func (b *Container) settleCreation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if state.Done == nil || !*state.Done {
-		return errPending
-	}
 	if state.BuildNotLaunched {
 		if b.ready || state.Error == "" || state.File != "" || state.Loop != "" {
 			return failure(nil, "invalid failed build receipt; keeper retained")
@@ -172,7 +169,7 @@ func (b *Container) excludeConsumers(ctx context.Context) error {
 	outcome, detail := faulthook.JudgeDeviceChain(ctx, b.cluster, b.device, b.name, func(ctx context.Context) (faulthook.ChainEvidence, error) { return b.chainEvidence(ctx) })
 	if outcome != faulthook.ChainClear {
 		var kind error
-		if outcome == "retain-claim" || outcome == "retain-busy" {
+		if outcome == faulthook.ChainRetainClaim || outcome == faulthook.ChainRetainBusy {
 			kind = ceph.ErrInvalidRequest
 		}
 		return failure(kind, "device chain retained (%s): %s", outcome, detail)
@@ -224,9 +221,6 @@ func (b *Container) releaseLoop(ctx context.Context) error {
 	detach, err := b.waitOwner(ctx, "detached")
 	if err != nil {
 		return err
-	}
-	if detach.Done == nil || !*detach.Done {
-		return errPending
 	}
 	if detach.Error != "" {
 		// Completion is confirmed for this attempt. A later retry must

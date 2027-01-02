@@ -52,14 +52,7 @@ func TestFinalizationDebugReceipter(t *testing.T) {
 		}
 	}
 	t.Run("nil interface", func(t *testing.T) { absent(t, "nil interface", nil) })
-	t.Run("typed nil", func(t *testing.T) {
-		var h *fakeDebugWindow
-		var r DebugLevelReceipter = h
-		if isNilInterface(r) {
-			t.Fatal("a typed nil must be a non-nil interface for this control")
-		}
-		absent(t, "typed nil", r)
-	})
+	t.Run("typed nil", func(t *testing.T) { absent(t, "typed nil", (*fakeDebugWindow)(nil)) })
 	t.Run("foreign typed nils", func(t *testing.T) {
 		absent(t, "value receiver", (*valueReceipter)(nil))
 		absent(t, "pointer receiver not nil-safe", (*panickyReceipter)(nil))
@@ -129,10 +122,6 @@ func manifestText(t *testing.T, directory string) string {
 	}
 	return string(data)
 }
-
-// isNilInterface compares the interface itself, as TrackDebugLevel's first
-// check does; a typed nil pointer stored in it is not nil.
-func isNilInterface(r DebugLevelReceipter) bool { return r == nil }
 
 // A real handle feeds TrackDebugLevel through the narrow interface.
 var _ DebugLevelReceipter = (*override.DebugLevelHandle)(nil)

@@ -7,17 +7,21 @@ import (
 	"testing"
 )
 
+// capturedReport returns the command output name captured from a cluster of
+// release.
+func capturedReport(t *testing.T, release, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/observations/" + release + "/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestCapturedReports(t *testing.T) {
 	for _, release := range []string{"19.2.7", "20.2.5", "21.2.0"} {
 		t.Run(release, func(t *testing.T) {
-			read := func(name string) []byte {
-				t.Helper()
-				b, err := os.ReadFile("testdata/observations/" + release + "/" + name + ".json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				return b
-			}
+			read := func(name string) []byte { return capturedReport(t, release, name) }
 			pools := read("pool-detail")
 			id, err := poolUsageID(pools, "sample")
 			if err != nil || id != 2 {
@@ -74,10 +78,7 @@ func TestCapturedReports(t *testing.T) {
 
 func TestHierarchyBracketsAndBranches(t *testing.T) {
 	b := []byte(`{"epoch":3,"fsid":"cluster","flags":"","pools":[{"pool":2,"pool_name":"sample","crush_rule":1}],"osds":[{"osd":0,"uuid":"first","weight":1,"up":1,"in":1},{"osd":1,"uuid":"second","weight":1,"up":1,"in":1},{"osd":2,"uuid":"third","weight":1,"up":1,"in":1}]}`)
-	tree, err := os.ReadFile("testdata/observations/20.2.5/crush-dump.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tree := capturedReport(t, "20.2.5", "crush-dump")
 	read := func(after, data []byte) (CRUSHHierarchy, error) {
 		return joinHierarchy(b, data, after, []crushRule{{id: 1, name: "custom"}}, "cluster", &Container{})
 	}
@@ -96,14 +97,7 @@ func TestHierarchyBracketsAndBranches(t *testing.T) {
 }
 
 func TestSharedReportRefusals(t *testing.T) {
-	read := func(name string) []byte {
-		t.Helper()
-		b, err := os.ReadFile("testdata/observations/20.2.5/" + name + ".json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
+	read := func(name string) []byte { return capturedReport(t, "20.2.5", name) }
 	b := read("osd-dump")
 	m, err := decodeOSDMap(b)
 	if err != nil {
@@ -145,14 +139,7 @@ func TestSharedPoolPolicyFields(t *testing.T) {
 }
 
 func TestOSDIdentityAndLargeInventories(t *testing.T) {
-	read := func(name string) []byte {
-		t.Helper()
-		b, err := os.ReadFile("testdata/observations/20.2.5/" + name + ".json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
+	read := func(name string) []byte { return capturedReport(t, "20.2.5", name) }
 	dump := read("osd-dump")
 	m, err := decodeOSDMap(dump)
 	if err != nil {

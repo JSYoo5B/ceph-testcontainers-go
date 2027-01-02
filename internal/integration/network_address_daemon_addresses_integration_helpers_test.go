@@ -82,8 +82,11 @@ func testDaemonAddresses(t *testing.T, opts ...testcontainers.ContainerCustomize
 	// A client reaches the second MON at exactly its advertised v2 address,
 	// and writes through the OSD at the address it learns from the OSDMap.
 	second := addresses.Monitors[1]
-	v2 := second.Addrs[slices.IndexFunc(second.Addrs, func(entry ceph.EntityAddress) bool { return entry.Type == "v2" })]
-	harness.ExecCommand(t, ctx, client, "ceph", "-m", "v2:"+v2.Addr, "--connect-timeout", "10", "mon", "stat")
+	v2 := slices.IndexFunc(second.Addrs, func(entry ceph.EntityAddress) bool { return entry.Type == "v2" })
+	if v2 < 0 {
+		t.Fatalf("mon.%s advertises no v2 address: %+v", second.Name, second.Addrs)
+	}
+	harness.ExecCommand(t, ctx, client, "ceph", "-m", "v2:"+second.Addrs[v2].Addr, "--connect-timeout", "10", "mon", "stat")
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "tc-addresses", Application: "rados"}); err != nil {
 		t.Fatal(err)
 	}

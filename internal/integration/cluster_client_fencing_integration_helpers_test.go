@@ -61,13 +61,7 @@ func runClientFencing(t *testing.T, host bool) {
 		t.Fatal("native clients did not have distinct session addresses")
 	}
 	change, err := override.AddBlocklist(ctx, cluster, status.Addresses[0], time.Minute)
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := change.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the blocklist entry", change)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +92,7 @@ func runClientFencing(t *testing.T, host bool) {
 		t.Fatalf("restored session/reconnect proof: %+v", status)
 	}
 	expires, err := override.AddBlocklist(ctx, cluster, status.Addresses[0], 12*time.Second)
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := expires.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the blocklist entry", expires)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,9 +201,7 @@ func fencingOutsideRenewal(t *testing.T, ctx context.Context, cluster *ceph.Cont
 		if _, err := cluster.Ceph(cleanup, "osd", "blocklist", "rm", address); err != nil {
 			t.Log("remove the outside entry:", err)
 		}
-		if err := handle.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
+		harness.Restore(t, "the blocklist entry", handle)
 	})
 	if err != nil {
 		t.Fatal(err)

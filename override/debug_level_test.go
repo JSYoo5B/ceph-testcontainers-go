@@ -453,13 +453,19 @@ func TestDebugLevelRestoreAcceptsAlreadyRestoredLevel(t *testing.T) {
 	}
 }
 
+// A window whose daemon changed, or whose cluster has terminated, ends as
+// target-changed: nothing is restored, the slot is released and a second
+// Restore returns the same error.
 func TestDebugLevelRestoreRefusesChangedGenerations(t *testing.T) {
-	for name, edit := range map[string]func(*debugLevelFake){
-		"stopped":    func(f *debugLevelFake) { f.gen.Running = false },
-		"restarted":  func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" },
-		"replaced":   func(f *debugLevelFake) { f.gen.Identity = "osd0-new@start-1" },
-		"removed":    func(f *debugLevelFake) { f.gen = hookreg.DebugGeneration{} },
-		"terminated": func(f *debugLevelFake) { f.gen.Owned = false },
+	for name, test := range map[string]struct {
+		edit   func(*debugLevelFake)
+		reason string
+	}{
+		"stopped":    {func(f *debugLevelFake) { f.gen.Running = false }, "is stopped"},
+		"restarted":  {func(f *debugLevelFake) { f.gen.Identity = "osd0@start-2" }, "another container generation"},
+		"replaced":   {func(f *debugLevelFake) { f.gen.Identity = "osd0-new@start-1" }, "another container generation"},
+		"removed":    {func(f *debugLevelFake) { f.gen = hookreg.DebugGeneration{} }, "no longer owned by this cluster"},
+		"terminated": {func(f *debugLevelFake) { f.gen.Owned = false }, "no longer owned by this cluster"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			registry := newDebugWindows(t)
@@ -468,14 +474,18 @@ func TestDebugLevelRestoreRefusesChangedGenerations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fake.edit(edit)
+			fake.edit(test.edit)
 			gets := fake.gets
 			err = h.Restore(t.Context())
-			if err == nil || len(fake.setCalls()) != 1 || fake.gets != gets || h.Receipt().State != DebugLevelTargetChanged {
-				t.Fatalf("restore: %v sets %v gets %d->%d state %s", err, fake.setCalls(), gets, fake.gets, h.Receipt().State)
+			if err == nil || !strings.Contains(err.Error(), test.reason) || len(fake.setCalls()) != 1 || fake.gets != gets ||
+				h.Receipt().State != DebugLevelTargetChanged || h.Receipt().Restored != "" {
+				t.Fatalf("restore: %v, want %q; sets %v gets %d->%d receipt %+v", err, test.reason, fake.setCalls(), gets, fake.gets, h.Receipt())
 			}
 			if slotHeld(registry) {
 				t.Fatal("a changed target kept its admission")
+			}
+			if again := h.Restore(t.Context()); again == nil || again.Error() != err.Error() {
+				t.Fatalf("second restore: %v, want %v", again, err)
 			}
 		})
 	}

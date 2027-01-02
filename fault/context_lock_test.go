@@ -19,16 +19,14 @@ type contextLockClient struct{ testcontainers.Container }
 func (contextLockClient) GetContainerID() string { return "osd-0" }
 
 func TestEndpointRestoreQueuedDeadline(t *testing.T) {
-	t.Run("network endpoint", func(t *testing.T) {
-		link, docker := newLinkFake()
-		assertContextLockQueued(t, &link.mu, link.Restore)
-		if docker.connects != 0 || docker.closes != 0 || link.complete {
-			t.Fatal("queued endpoint restore mutated Docker or completion state")
-		}
-		if err := link.Restore(t.Context()); err != nil || docker.connects != 1 || docker.closes != 1 || !link.complete || docker.endpoint.IPAddress != link.OriginalAddress {
-			t.Fatalf("fresh endpoint restore could not preserve its original advertised address: %v", err)
-		}
-	})
+	link, docker := newLinkFake()
+	assertContextLockQueued(t, &link.mu, link.Restore)
+	if docker.connects != 0 || docker.closes != 0 || link.complete {
+		t.Fatal("queued endpoint restore mutated Docker or completion state")
+	}
+	if err := link.Restore(t.Context()); err != nil || docker.connects != 1 || docker.closes != 1 || !link.complete || docker.endpoint.IPAddress != link.OriginalAddress {
+		t.Fatalf("fresh endpoint restore could not preserve its original advertised address: %v", err)
+	}
 }
 
 func TestSerializedNetworkNestedGateReturnsOriginalHandle(t *testing.T) {

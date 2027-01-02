@@ -199,6 +199,21 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A next read that is already due must not hide the end of the watch.
+func TestWaitWithoutTimeLeftReturnsTheCauseOfAnEndedContext(t *testing.T) {
+	r := &run[int, event]{}
+	for _, d := range []time.Duration{0, -time.Second} {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		if err := r.wait(ctx, d); err != nil {
+			t.Errorf("wait(%v) under a live context = %v", d, err)
+		}
+		cancel(ErrStopped)
+		if err := r.wait(ctx, d); !errors.Is(err, ErrStopped) {
+			t.Errorf("wait(%v) after Stop = %v, want the cause %v", d, err, ErrStopped)
+		}
+	}
+}
+
 func TestNextReadRestsAtLeastAsLongAsTheReadTook(t *testing.T) {
 	r := &run[int, event]{spec: Spec[int, event]{Settings: Settings{Interval: 5 * time.Second}}}
 	start := time.Unix(1000, 0)

@@ -43,13 +43,7 @@ func TestCephFSPins(t *testing.T) {
 				{Section: "mds", Name: "mds_export_ephemeral_random_max", Value: "1"},
 			} {
 				change, err := override.SetConfig(ctx, cluster, setting)
-				t.Cleanup(func() {
-					cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-					defer stop()
-					if err := change.Restore(cleanup); err != nil {
-						t.Errorf("restore ephemeral feature configuration: %v", err)
-					}
-				})
+				harness.RestoreOnCleanup(t, "ephemeral feature configuration", change)
 				if err != nil {
 					t.Fatal(err)
 				}

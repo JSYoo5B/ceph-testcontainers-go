@@ -501,11 +501,7 @@ func regionalShape(t *testing.T, ctx context.Context, top *regionalTopology, zon
 			lease, err := fault.ApplyZoneProfile(ctx, top.cluster, zone, p)
 			if lease != nil {
 				leases = append(leases, lease)
-				t.Cleanup(func() {
-					if err := lease.Restore(context.Background()); err != nil {
-						t.Errorf("restore the zone %s %s profile: %v", zone, plane, err)
-					}
-				})
+				harness.RestoreOnCleanup(t, fmt.Sprintf("zone %s %s profile", zone, plane), lease)
 			}
 			if err != nil {
 				t.Fatalf("shape what leaves zone %s on the %s plane: %v", zone, plane, err)
@@ -687,13 +683,13 @@ func checkPartitionStat(code int, output string, execErr error, cut bool, size i
 	return fmt.Errorf("stat with cut=%t returned exit %d: %q", cut, code, output)
 }
 
-func requirePartitionStat(t *testing.T, ctx context.Context, client testcontainers.Container, pool, object string, size int, cut bool) {
+func requirePartitionStat(t *testing.T, ctx context.Context, name string, client testcontainers.Container, pool, object string, size int, cut bool) {
 	t.Helper()
 	code, output, err := regionalExec(ctx, client, "python3", "-c", partitionStatScript, pool, object)
 	if err := checkPartitionStat(code, output, err, cut, size); err != nil {
-		t.Fatalf("client-b stat %s/%s: %v", pool, object, err)
+		t.Fatalf("%s stat %s/%s: %v", name, pool, object, err)
 	}
-	t.Logf("client-b stat %s/%s cut=%t exit=%d: %s", pool, object, cut, code, output)
+	t.Logf("%s stat %s/%s cut=%t exit=%d: %s", name, pool, object, cut, code, output)
 }
 
 // regionalPartition drops every packet that crosses the boundary, in both
@@ -703,7 +699,7 @@ func requirePartitionStat(t *testing.T, ctx context.Context, client testcontaine
 // restores the boundary and waits for recovery.
 func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology, paths []regionalPath, base map[string]harness.ZoneRTT) regionalObject {
 	t.Helper()
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
 	// The router each cross-zone path leaves through, read before the cut:
 	// CheckZoneCut accepts a failed neighbour resolution of that router only.
 	gateways := map[string]netip.Addr{}
@@ -787,7 +783,7 @@ func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology,
 		t.Fatalf("client-a write during the partition: exit %d %q %v", code, out, err)
 	}
 	t.Logf("client-a wrote %s during the partition in %v: acknowledged", name, time.Since(start).Round(time.Millisecond))
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, true)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, true)
 	regionalRestore(t, ctx, leases)
 	restoredAt := time.Now()
 	waitFor(fmt.Sprintf("osd.%d up again", top.osdB), 5*time.Minute, osdUp(true))
@@ -796,7 +792,7 @@ func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology,
 	if err := top.observer.WaitForClean(recoverCtx); err != nil {
 		t.Fatalf("recovery after the partition: %v", err)
 	}
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
 	pg := regionalSinglePG(t, ctx, top.pool)
 	if zones := top.actingZones(pg.Acting); len(zones["a"]) != 1 || len(zones["b"]) != 1 {
 		t.Fatalf("after recovery PG %s acting %v does not span the zones", pg.PGID, pg.Acting)
@@ -1377,9 +1373,8 @@ func testRegionalZoneAttachmentDrift(t *testing.T) {
 }
 
 func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
-	t.Run("detached", testZonedMonitorDetach)
-	t.Run("exits", testZonedDaemonExits)
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	cluster := harness.NewRegionalCluster(t, ceph.Run,
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
 		ceph.WithZoneConfig(harness.RegionalZoneConfig(t)),
@@ -1412,8 +1407,9 @@ func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
 	}
 }
 
-func testZonedMonitorDetach(t *testing.T) {
-	ctx := t.Context()
+func testRegionalZoneMonitorDetach(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"})
 	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), ceph.WithZoneConfig(zones), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialOSDs()))
 	group, err := c.DetachMonitors(ctx)
@@ -1447,8 +1443,9 @@ func testZonedMonitorDetach(t *testing.T) {
 	t.Fatal("missing reopened mon.b")
 }
 
-func testZonedDaemonExits(t *testing.T) {
-	ctx := t.Context()
+func testRegionalZoneDaemonExits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(harness.RegionalZoneConfig(t)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 	osds, err := c.OSDs(ctx)
 	if err != nil || len(osds) != 2 {

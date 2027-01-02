@@ -104,7 +104,6 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 		return safeAdminError(ctx, err, key, previous)
 	}
 	if split {
-		c.toolkit.markAttempted()
 		client, err := c.startAdminCLI(ctx, images.Client, "client")
 		c.toolkit.publish(client)
 		c.toolkit.markReady(err == nil)

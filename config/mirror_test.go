@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,6 +52,37 @@ func TestMirrorDocuments(t *testing.T) {
 	}
 	if _, err := fsmirror.Run(t.Context(), "unused", fs, expected); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Errorf("duplicate CephFS config: %v", err)
+	}
+}
+
+// The mirror example files name clusters that already hold the default pool or
+// filesystem. They stand for a Go configuration that gives only the clusters,
+// the resources and the observer, with its defaults written out.
+func TestMirrorExampleSettings(t *testing.T) {
+	a, b := new(ceph.Container), new(ceph.Container)
+	observer := func(context.Context) (*mobycl.Client, error) { return nil, errors.New("unused") }
+	bindings := MirrorBindings{
+		Clusters:                       map[string]*ceph.Container{"east": a, "west": b},
+		OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){"observer": observer},
+	}
+	wantRBD := rbdmirror.WithConfig(rbdmirror.Config{
+		Source: a, Destination: b, Pool: "tc-rbd-mirror",
+		Scope: rbdmirror.ScopeImage, Mode: rbdmirror.ModeSnapshot, DaemonCount: 1,
+	})
+	// A function is never deeply equal to another, so the CephFS options are
+	// compared as text, which holds the address of each pointer and function.
+	wantFS := fmt.Sprintf("%#v", fsmirror.WithConfig(fsmirror.Config{
+		Source: a, Destination: b, SourceFilesystem: "tc-cephfs", DestinationFilesystem: "tc-cephfs",
+		Directories: []string{"/federation"}, DaemonCount: 1, OriginalProcessClientFactory: observer,
+	}))
+	for _, suffix := range []string{".json", ".fixture.json", ".fixture.yaml"} {
+		if got, err := DecodeRBDMirror(readFile(t, "examples/rbd-mirror"+suffix), bindings); err != nil || got != wantRBD {
+			t.Errorf("rbd-mirror%s: %v, settings %+v, want %+v", suffix, err, got, wantRBD)
+		}
+		got, err := DecodeCephFSMirror(readFile(t, "examples/cephfs-mirror"+suffix), bindings)
+		if text := fmt.Sprintf("%#v", got); err != nil || text != wantFS {
+			t.Errorf("cephfs-mirror%s: %v, settings %s, want %s", suffix, err, text, wantFS)
+		}
 	}
 }
 

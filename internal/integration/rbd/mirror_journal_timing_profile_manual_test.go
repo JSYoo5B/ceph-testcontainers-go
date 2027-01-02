@@ -29,13 +29,7 @@ func TestRBDJournalTimingProfile(t *testing.T) {
 	harness.RBDMultiClusterPool(t, ctx, source, sourceClient, pool)
 	harness.RBDMultiClusterPool(t, ctx, destination, destinationClient, pool)
 	prior, err := override.SetConfig(ctx, destination, ceph.ConfigSetting{Section: "client", Name: "rbd_mirror_journal_poll_age", Value: "9"})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := prior.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "rbd_mirror_journal_poll_age", prior)
 	if err != nil {
 		t.Fatal(err)
 	}

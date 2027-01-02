@@ -308,8 +308,6 @@ func TestNetworkPacketFaultStatusReportsTheKernelsFaults(t *testing.T) {
 	}
 }
 
-// Members named like netem's faults on a qdisc that is not netem, outside
-// the lease's root, are not netem's: they neither break the dump nor count.
 // A qdisc outside the lease's root whose members look like netem's faults
 // leaves the status applied, with the lease's own faults.
 func TestNetworkPacketFaultForeignQdiscOutsideTheRoot(t *testing.T) {

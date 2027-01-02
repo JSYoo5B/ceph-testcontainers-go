@@ -63,13 +63,7 @@ func TestRADOSErasureCodedOutcomes(t *testing.T) {
 		t.Fatalf("shard 1 is on osd.%d, which is not an owned non-primary OSD: %+v", victim, clean)
 	}
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := noout.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}

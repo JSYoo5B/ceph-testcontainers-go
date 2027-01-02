@@ -217,9 +217,7 @@ func (p packetFaultFixture) window(t *testing.T, ctx context.Context, profile pa
 	request := profile.fault
 	request.HelperImage, request.Plane, request.Peer = p.Image, ceph.PublicNetworkPlane, p.peer
 	lease, err := fault.ApplyNetworkProfile(ctx, p.Cluster, p.Limited.Container, request)
-	if lease != nil {
-		defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-	}
+	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +307,7 @@ func testNetworkPacketFaults(t *testing.T, ipv6 bool) {
 	}
 	for name, ctr := range map[string]testcontainers.Container{"client": p.Client, "control": p.Control, "sender": p.Limited.Container} {
 		observer := startNetemObserver(t, ctx, p.Image, ctr, false)
-		defer func() { _ = observer.Terminate(context.WithoutCancel(ctx)) }()
+		defer harness.Terminate(t, "the network observer", observer)
 		p.observers[name] = transportObserver{name: name, iface: "eth0", ctr: observer}
 	}
 	t.Logf("NETWORK_PACKET_FAULT_CONTEXT family=%s: %s; helper %s; offload client %v, sender %v", family, engineContext(t, ctx), p.Image,

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strconv"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
@@ -37,13 +36,6 @@ const (
 	captureTailOther captureTailKind = "not_prefix_valid"
 )
 
-var (
-	recordHeaderCutReason = regexp.MustCompile(`\Arecord ([0-9]+) header cut off after ([0-9]+) of 16 bytes\z`)
-	recordDataCutReason   = regexp.MustCompile(`\Arecord ([0-9]+) data cut off after ([0-9]+) of ([0-9]+) bytes\z`)
-	fileHeaderCutReason   = regexp.MustCompile(`\Afile header cut off after [0-9]+ of 24 bytes\z`)
-	fileTooShortReason    = regexp.MustCompile(`\Afile has [0-9]+ bytes, too short for a pcap magic number\z`)
-)
-
 // captureTail is the independent verdict of the parser on retrieved bytes.
 type captureTail struct {
 	Kind   captureTailKind
@@ -71,15 +63,14 @@ func captureTailKindOf(n int, report pcapfile.Report) captureTailKind {
 		return captureTailHeaderOnly
 	case report.Status == pcapfile.Valid && report.Complete:
 		return captureTailRecords
-	case report.Status == pcapfile.Malformed && (fileHeaderCutReason.MatchString(report.Reason) || fileTooShortReason.MatchString(report.Reason)):
+	case report.Status != pcapfile.Malformed:
+		return captureTailOther
+	case report.Cut.Kind == pcapfile.CutFileHeader:
 		return captureTailHeaderCut
-	case report.Status == pcapfile.Malformed:
-		if m := recordHeaderCutReason.FindStringSubmatch(report.Reason); m != nil && m[1] == strconv.Itoa(report.Packets+1) {
-			return captureTailRecordHeaderCut
-		}
-		if m := recordDataCutReason.FindStringSubmatch(report.Reason); m != nil && m[1] == strconv.Itoa(report.Packets+1) {
-			return captureTailRecordDataCut
-		}
+	case report.Cut.Kind == pcapfile.CutRecordHeader && report.Cut.Record == report.Packets+1:
+		return captureTailRecordHeaderCut
+	case report.Cut.Kind == pcapfile.CutRecordData && report.Cut.Record == report.Packets+1:
+		return captureTailRecordDataCut
 	}
 	return captureTailOther
 }
@@ -101,9 +92,9 @@ type captureKillInput struct {
 	// Retrieved is the content of Report.Output as read back from disk.
 	Retrieved []byte
 	Snapshot  []byte
-	// HelperRunningBeforeKill and HelperRunningAfterKill are the engine's
-	// state of the one helper joined to the target around the kill.
-	HelperRunningBeforeKill, HelperRunningAfterKill bool
+	// HelperRunningBeforeKill is the engine's state of the one helper joined
+	// to the target when the kill was sent.
+	HelperRunningBeforeKill bool
 	// HelperExitCode is the exit status the engine recorded for the helper
 	// after the kill, taken before Stop removed it.
 	HelperExitCode int
@@ -178,13 +169,10 @@ func observeCaptureKill(in captureKillInput) (captureKillObservation, error) {
 	}
 	violate := func(format string, args ...any) { o.Violations = append(o.Violations, fmt.Sprintf(format, args...)) }
 
-	// The kill: a running helper before, a stopped one after, with a
-	// nonzero status (a process that a signal ended never exits with 0 here).
+	// The kill: a running helper before, and a nonzero status after (a
+	// process that a signal ended never exits with 0 here).
 	if !in.HelperRunningBeforeKill {
 		violate("the helper was not running when the kill was sent")
-	}
-	if in.HelperRunningAfterKill {
-		violate("the helper still ran after the kill")
 	}
 	if in.HelperExitCode == 0 {
 		violate("the killed helper recorded exit status 0")

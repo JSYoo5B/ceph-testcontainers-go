@@ -301,10 +301,11 @@ func TestRADOSCompoundTupleWriterSchedules(t *testing.T) {
 			if _, _, outcome, err := tupleLedger(events); err != nil || outcome != tc.outcome {
 				t.Fatalf("outcome %q error %v, want %q (%+v)", outcome, err, tc.outcome, events)
 			}
-			if tc.schedule == "immediate" && (events[3].Via != "poll" && events[3].Via != "callback") {
-				t.Fatalf("completion %+v", events[3])
+			// The operation is complete when the call returns, so the writer
+			// sees that before it reads the queued callback.
+			if tc.schedule == "immediate" && events[3].Via != "poll" {
+				t.Fatalf("the completion was recorded by %q, want poll: %+v", events[3].Via, events[3])
 			}
-
 		})
 	}
 }

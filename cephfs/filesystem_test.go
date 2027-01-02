@@ -101,9 +101,17 @@ func TestCephFSConfigDefaultsAndIndependentPools(t *testing.T) {
 	}
 }
 
+func TestCephFSNameOfTheLongestLengthIsAccepted(t *testing.T) {
+	name := strings.Repeat("a", 110)
+	config, err := normalizeCephFSConfig(Config{Name: name})
+	if err != nil || config.MetadataPool.Name != name+"-metadata" || config.DataPool.Name != name+"-data" {
+		t.Fatalf("name of %d characters: %+v, %v", len(name), config, err)
+	}
+}
+
 func TestInvalidCephFSConfigDoesNotExecuteCeph(t *testing.T) {
 	for _, config := range []Config{
-		{Name: "1fs"}, {Name: "--flag"}, {Name: "has space"}, {Name: strings.Repeat("a", 129)},
+		{Name: "1fs"}, {Name: "--flag"}, {Name: "has space"}, {Name: strings.Repeat("a", 111)},
 		{ActiveMDS: -1}, {StandbyMDS: -1}, {StandbyReplay: true},
 		{MetadataPool: ceph.PoolConfig{ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1}}},
 		{DataPool: ceph.PoolConfig{ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1, AllowOverwrites: true}}},
@@ -420,13 +428,20 @@ func TestCephFSScaleDownPreservesFailuresAndRemovesOnlyOwnedStandby(t *testing.T
 			if !tc.retained && fs.Container != active {
 				t.Fatal("retired first MDS left the compatibility container pointing at an absent daemon")
 			}
+			fails := 0
 			for _, call := range control.Calls {
-				if slices.Contains(call, "fail") && !slices.Equal(call, []string{"mds", "fail", "20"}) {
-					t.Fatalf("retirement failed an active or reusable daemon identity: %v", call)
+				if slices.Contains(call, "fail") {
+					fails++
+					if !slices.Equal(call, []string{"mds", "fail", "20"}) {
+						t.Fatalf("retirement failed an active or reusable daemon identity: %v", call)
+					}
 				}
 				if slices.Contains(call, "new") || (slices.Contains(call, "pool") && !slices.Equal(call, []string{"osd", "pool", "ls", "detail", "--format", "json"})) || slices.Contains(call, "rm") {
 					t.Fatalf("MDS scale-down modified filesystem storage: %v", call)
 				}
+			}
+			if fails != 1 {
+				t.Fatalf("retirement failed %d daemon identities, want the retired one: %v", fails, control.Calls)
 			}
 			if tc.authFail {
 				if !fs.mds.credentials["tenant-0"] {

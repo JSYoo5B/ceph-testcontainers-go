@@ -222,7 +222,7 @@ func TestCaptureKilledHelperObservation(t *testing.T) {
 			t.Fatal("the killed helper still ran after 30 s")
 		}
 	}
-	input.HelperRunningAfterKill, input.HelperExitCode = killed.Running, killed.ExitCode
+	input.HelperExitCode = killed.ExitCode
 	t.Logf("helper after SIGKILL: exit %d, oom-killed %t, engine error %q, finished %s", killed.ExitCode, killed.OOMKilled, killed.Error, killed.FinishedAt)
 	// The baseline is taken only now, with the helper confirmed stopped; the
 	// traffic was in flight if the client's counter then still increases.

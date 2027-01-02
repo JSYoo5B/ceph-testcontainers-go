@@ -31,13 +31,7 @@ func (s *radosPoolSuite) TestNativePoolReplacement() {
 		t.Fatal(err)
 	}
 	permission, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mon", Name: "mon_allow_pool_delete", Value: "true"})
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := permission.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "mon_allow_pool_delete", permission)
 	if err != nil {
 		t.Fatal(err)
 	}

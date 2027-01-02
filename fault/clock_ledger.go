@@ -12,53 +12,37 @@ import (
 )
 
 // clockOffsetInterval is a closed interval of possible offsets in nanoseconds.
-// Known false keeps an unmeasured interval from reading as [0,0].
-type clockOffsetInterval struct {
-	Known  bool
-	Lo, Hi int64
-}
+type clockOffsetInterval struct{ Lo, Hi int64 }
 
 func (a clockOffsetInterval) overlaps(b clockOffsetInterval) bool {
-	return a.Known && b.Known && a.Lo <= b.Hi && b.Lo <= a.Hi
+	return a.Lo <= b.Hi && b.Lo <= a.Hi
 }
 
-// clockFileIdentity is the device and inode of the controller's owned file as
-// captured at creation. HasIdentity false means the capture failed.
-type clockFileIdentity struct {
-	HasIdentity bool
-	Device      uint64
-	Inode       uint64
-}
+// clockFileIdentity is the device and inode of a file. The zero value
+// identifies no file.
+type clockFileIdentity struct{ Device, Inode uint64 }
 
 // clockOwnedFile is the controller's record of the file it created for one
-// target. ExpectedText is the text the controller last wrote. Namespace names
-// the mount namespace that Path resolves in, such as the container that holds
-// the file and runs the target; empty is the controller's own. A path alone
-// does not name a file once targets run in separate containers.
+// target: its path in the target's container and its identity as captured at
+// admission.
 type clockOwnedFile struct {
-	Namespace    string
-	Path         string
-	Identity     clockFileIdentity
-	ExpectedText string
+	Path     string
+	Identity clockFileIdentity
 }
 
 // clockTargetEnvironment is the environment of the target process itself, read
-// from the target and not from the launcher's intent. Known false means it
-// could not be read.
+// from the target and not from the launcher's intent.
 type clockTargetEnvironment struct {
-	Known         bool
 	Faketime      *string
 	TimestampFile *string
 }
 
-// clockObservedFile is the owned path as observed now. KnownPresence false and
-// KnownContent false keep an unreadable observation out of the evidence.
+// clockObservedFile is the owned path as observed now. The zero value is a
+// missing file; a present one has its identity and text.
 type clockObservedFile struct {
-	KnownPresence bool
-	Present       bool
-	Identity      clockFileIdentity
-	KnownContent  bool
-	Text          string
+	Present  bool
+	Identity clockFileIdentity
+	Text     string
 }
 
 type clockProvenanceVerdict string
@@ -75,9 +59,6 @@ const (
 type clockProvenanceResult struct {
 	Verdict clockProvenanceVerdict
 	Reason  string
-	// FallbackInEffect is set when the owned file is gone and the target's
-	// next read would use a non-owned source.
-	FallbackInEffect bool
 }
 
 func provenanceResult(v clockProvenanceVerdict, format string, args ...any) clockProvenanceResult {
@@ -89,11 +70,8 @@ func provenanceResult(v clockProvenanceVerdict, format string, args ...any) cloc
 // contain FAKETIME (even empty), must name exactly the owned file, and the
 // owned file must start with exactly "+0" and a captured identity.
 func admitClockLiveFileMode(env clockTargetEnvironment, owned clockOwnedFile, initial clockObservedFile) clockProvenanceResult {
-	if owned.Path == "" || !owned.Identity.HasIdentity {
+	if owned.Identity == (clockFileIdentity{}) {
 		return provenanceResult(clockProvenanceInconclusive, "owned file path or identity was not captured")
-	}
-	if !env.Known {
-		return provenanceResult(clockProvenanceInconclusive, "target environment was not read")
 	}
 	if env.Faketime != nil {
 		return provenanceResult(clockProvenanceInvalid, "FAKETIME is present in the target environment, which disables file parsing")
@@ -104,53 +82,24 @@ func admitClockLiveFileMode(env clockTargetEnvironment, owned clockOwnedFile, in
 	if *env.TimestampFile != owned.Path {
 		return provenanceResult(clockProvenanceInvalid, "FAKETIME_TIMESTAMP_FILE does not name the owned file")
 	}
-	if owned.ExpectedText != "+0" {
-		return provenanceResult(clockProvenanceInvalid, "controller ledger does not start at +0")
-	}
-	if r, done := checkOwnedFileState(owned, initial); done {
-		return r
-	}
-	return provenanceResult(clockProvenanceValid, "target reads the owned file, which holds %q", owned.ExpectedText)
+	return verifyClockLiveFileMode(owned, "+0", initial)
 }
 
-// verifyClockLiveFileMode re-checks a previously admitted target. The expected
-// text comes from the controller's ledger, so a legitimate update is not
-// reported as drift. An unlinked or replaced file invalidates the fixture and
-// is never described as restoration.
-func verifyClockLiveFileMode(owned clockOwnedFile, now clockObservedFile) clockProvenanceResult {
-	if owned.Path == "" || !owned.Identity.HasIdentity {
-		return provenanceResult(clockProvenanceInconclusive, "owned file path or identity was not captured")
+// verifyClockLiveFileMode checks the owned file of an admitted target. text is
+// what the controller last wrote, so a legitimate update is not reported as
+// drift. An unlinked or replaced file invalidates the fixture and is never
+// described as restoration.
+func verifyClockLiveFileMode(owned clockOwnedFile, text string, now clockObservedFile) clockProvenanceResult {
+	if !now.Present {
+		return provenanceResult(clockProvenanceInvalid, "owned file is gone; unlinking is not restoration and the target may read a non-owned source")
 	}
-	if r, done := checkOwnedFileState(owned, now); done {
-		return r
+	if now.Identity != owned.Identity {
+		return provenanceResult(clockProvenanceInvalid, "owned file was replaced (device or inode changed)")
 	}
-	return provenanceResult(clockProvenanceValid, "owned file is present with the ledger text %q", owned.ExpectedText)
-}
-
-// checkOwnedFileState returns a terminal result when the observation is
-// missing, shows removal, replacement or drift.
-func checkOwnedFileState(owned clockOwnedFile, o clockObservedFile) (clockProvenanceResult, bool) {
-	if !o.KnownPresence {
-		return provenanceResult(clockProvenanceInconclusive, "owned file presence was not observed"), true
+	if strings.TrimSuffix(now.Text, "\n") != text {
+		return provenanceResult(clockProvenanceInvalid, "owned file text %q differs from ledger text %q", now.Text, text)
 	}
-	if !o.Present {
-		r := provenanceResult(clockProvenanceInvalid, "owned file is gone; unlinking is not restoration and the target may read a non-owned source")
-		r.FallbackInEffect = true
-		return r, true
-	}
-	if !o.Identity.HasIdentity {
-		return provenanceResult(clockProvenanceInconclusive, "owned file identity was not observed"), true
-	}
-	if o.Identity != owned.Identity {
-		return provenanceResult(clockProvenanceInvalid, "owned file was replaced (device or inode changed)"), true
-	}
-	if !o.KnownContent {
-		return provenanceResult(clockProvenanceInconclusive, "owned file content was not read"), true
-	}
-	if strings.TrimSuffix(o.Text, "\n") != owned.ExpectedText {
-		return provenanceResult(clockProvenanceInvalid, "owned file text %q differs from ledger text %q", o.Text, owned.ExpectedText), true
-	}
-	return clockProvenanceResult{}, false
+	return provenanceResult(clockProvenanceValid, "owned file is present with the ledger text %q", text)
 }
 
 // The offset ledger judges, without a clock, a process or Docker, what one
@@ -186,48 +135,20 @@ func checkOwnedFileState(owned clockOwnedFile, o clockObservedFile) (clockProven
 // Fact 1 alone never admits an offset. Fact 4 requires facts 2 and 3 for the
 // same target instance. Deleting the file never counts as fact 4.
 
-// clockOffsetTarget identifies one running instance of the target process. All
-// three parts are needed so that a replacement process with the same name or
-// recycled PID is a different instance.
-type clockOffsetTarget struct {
-	ID         string
-	PID        int
-	StartTicks uint64
-}
-
-func (t clockOffsetTarget) complete() bool {
-	return t.ID != "" && t.PID > 0 && t.StartTicks > 0
-}
-
-// clockWriteStatus is the outcome of the controller's write of one step.
-// The zero value is an unknown outcome, never a success.
-type clockWriteStatus string
-
-const (
-	clockWriteAcked    clockWriteStatus = "acked"
-	clockWriteFailed   clockWriteStatus = "failed"
-	clockWriteCanceled clockWriteStatus = "canceled"
-)
-
 // clockOffsetStep is the record of one intended offset. Mono values are
-// nanoseconds on an uninjected controller monotonic clock, with the *Known
-// flag keeping an unrecorded value out of the evidence.
+// nanoseconds on an uninjected controller monotonic clock.
 type clockOffsetStep struct {
 	// IntendedNs is the offset the controller meant to apply; whole seconds.
 	IntendedNs int64
-	Write      clockWriteStatus
-	AckKnown   bool
-	AckedMono  int64
+	// Acked reports that the controller's write was acknowledged, at
+	// AckedMono. Without it the outcome of the write is unknown.
+	Acked     bool
+	AckedMono int64
 	// File is the owned file as re-read after the write.
 	File clockObservedFile
-	// Target is the instance the measurement came from.
-	Target clockOffsetTarget
-	// Measured is the bracketed offset interval of the target and SampleLoMono
-	// is the monotonic controller time at the start of that bracket.
-	Measured       clockOffsetInterval
-	SampleKnown    bool
-	SampleLoMono   int64
-	TargetSampleOK bool // the sample was taken from the target by a clock call
+	// Sample is the measurement taken after the acknowledgement; nil means
+	// that the target was not measured.
+	Sample *clockSample
 }
 
 // clockOffsetText renders whole-second offsets the way the parser reads them.
@@ -240,13 +161,16 @@ func clockOffsetText(ns int64) (string, bool) {
 }
 
 // clockOffsetLedger is what the lease admitted for its one target: the
-// instance, the owned file, the cache duration and the reference interval.
+// process, the owned file, the cache window and the reference interval.
 type clockOffsetLedger struct {
-	Target clockOffsetTarget
-	Owned  clockOwnedFile
-	// CacheSec is cache_duration read from the target environment; nil means
-	// unknown and the settle window is then unknown.
-	CacheSec *int
+	// StartTicks is the start time of the target process. The lease reaches
+	// only PID 1 of its own container, so another start time is a replacement
+	// process.
+	StartTicks uint64
+	Owned      clockOwnedFile
+	// WindowNs is the settle window of the cache duration read from the
+	// target environment.
+	WindowNs int64
 	// Baseline is the reference interval measured from the same instance
 	// before any offset.
 	Baseline clockOffsetInterval
@@ -274,7 +198,6 @@ type clockRestoreState string
 
 const (
 	clockRestoreVerified    clockRestoreState = "verified"
-	clockRestoreAckOnly     clockRestoreState = "acknowledged_only"
 	clockRestoreNotRestored clockRestoreState = "not_restored"
 	clockRestoreUnknown     clockRestoreState = "unknown"
 )
@@ -282,121 +205,67 @@ const (
 // settleWindowNs is the time after an acknowledged write after which a clock
 // call by the target is guaranteed to have refetched the file: the whole-second
 // comparison in the pinned source needs cache_duration+1 seconds.
-func settleWindowNs(cacheSec *int) (int64, bool) {
-	if cacheSec == nil || *cacheSec < 0 {
-		return 0, false
-	}
-	return int64(*cacheSec+1) * 1e9, true
-}
-
-func sameInstance(a, b clockOffsetTarget) bool {
-	return a.complete() && a == b
-}
+func settleWindowNs(cacheSec int) int64 { return int64(cacheSec+1) * 1e9 }
 
 // admitClockBaseline requires the reference interval to come from the
-// ledger's target instance and to contain zero.
-func admitClockBaseline(target, measured clockOffsetTarget, baseline clockOffsetInterval) clockProvenanceResult {
-	if !sameInstance(target, measured) {
+// admitted process and to contain zero.
+func admitClockBaseline(startTicks uint64, baseline clockSample) clockProvenanceResult {
+	if baseline.StartTicks != startTicks {
 		return provenanceResult(clockProvenanceInconclusive, "baseline was not measured from the ledger's target instance")
 	}
-	if !baseline.overlaps(clockOffsetInterval{Known: true}) {
-		return provenanceResult(clockProvenanceInconclusive, "baseline interval is unknown or does not contain zero")
+	if !baseline.Offset.overlaps(clockOffsetInterval{}) {
+		return provenanceResult(clockProvenanceInconclusive, "baseline interval does not contain zero")
 	}
 	return provenanceResult(clockProvenanceValid, "baseline of the target instance contains zero")
 }
 
-// judgeClockStep judges the write of step s and its measurement against the
-// target and owned file of ledger l. It returns the step state and a reason.
+// judgeClockStep judges the write of step s, a nonzero offset, and its
+// measurement against the target and owned file of ledger l. It returns the
+// step state and a reason.
 func judgeClockStep(l clockOffsetLedger, s clockOffsetStep) (clockStepState, string) {
-	text, ok := clockOffsetText(s.IntendedNs)
-	if !ok {
-		return clockStepInconclusive, "intended offset is not a whole number of seconds"
+	if !s.Acked {
+		return clockStepUnknown, "write was not acknowledged; a later readback does not promote it"
 	}
-	if s.Write != clockWriteAcked {
-		return clockStepUnknown, fmt.Sprintf("write outcome %q is not an acknowledgement; a later readback does not promote it", string(s.Write))
+	// The lease admits only whole seconds.
+	text, _ := clockOffsetText(s.IntendedNs)
+	if r := verifyClockLiveFileMode(l.Owned, text, s.File); r.Verdict != clockProvenanceValid {
+		return clockStepRejected, "owned file: " + r.Reason
 	}
-	if !s.AckKnown {
-		return clockStepInconclusive, "acknowledgement time was not recorded"
-	}
-	owned := l.Owned
-	owned.ExpectedText = text
-	if r := verifyClockLiveFileMode(owned, s.File); r.Verdict != clockProvenanceValid {
-		state := clockStepRejected
-		if r.Verdict == clockProvenanceInconclusive {
-			state = clockStepInconclusive
-		}
-		return state, "owned file: " + r.Reason
-	}
-	if !s.SampleKnown || !s.TargetSampleOK || !s.Measured.Known {
+	if s.Sample == nil {
 		return clockStepAckOnly, "write acknowledged and file holds the ledger text, but no usable measurement"
 	}
-	if !sameInstance(l.Target, s.Target) {
+	if s.Sample.StartTicks != l.StartTicks {
 		return clockStepRejected, "measurement came from a different process instance"
 	}
-	if s.SampleLoMono < s.AckedMono {
-		return clockStepInconclusive, "measurement bracket starts before the acknowledgement"
-	}
-	want := clockOffsetInterval{Known: true, Lo: s.IntendedNs, Hi: s.IntendedNs}
-	zero := clockOffsetInterval{Known: true}
-	if s.IntendedNs != 0 && s.Measured.overlaps(zero) && s.Measured.overlaps(want) {
-		return clockStepInconclusive, "measured interval contains both zero and the intended offset and does not discriminate"
-	}
-	if s.Measured.overlaps(want) {
+	measured := s.Sample.Offset
+	want := clockOffsetInterval{Lo: s.IntendedNs, Hi: s.IntendedNs}
+	if measured.overlaps(want) {
+		if measured.overlaps(clockOffsetInterval{}) {
+			return clockStepInconclusive, "measured interval contains both zero and the intended offset and does not discriminate"
+		}
 		return clockStepAdmitted, "measured interval contains the intended offset after the acknowledgement"
 	}
-	win, known := settleWindowNs(l.CacheSec)
-	if !known {
-		return clockStepInconclusive, "cache duration unknown, so a mismatch cannot be attributed"
-	}
-	if s.SampleLoMono < s.AckedMono+win {
+	if s.Sample.LoMono < s.AckedMono+l.WindowNs {
 		return clockStepPending, "mismatch inside the cache window that follows the acknowledgement"
 	}
 	return clockStepRejected, "measurement after the cache window does not contain the intended offset"
 }
 
-// judgeClockRestore requires the acknowledged +0 write, the owned file with its
-// original identity, and a measurement of the same instance that overlaps the
-// baseline without also containing shift, the offset the daemon may still
-// show.
+// judgeClockRestore judges a restore whose +0 write was acknowledged and whose
+// sample was taken from the admitted process after the cache window. It
+// requires the owned file with its original identity and a measurement that
+// overlaps the baseline without also containing shift, the offset the daemon
+// may still show.
 func judgeClockRestore(l clockOffsetLedger, s clockOffsetStep, shift clockOffsetInterval) (clockRestoreState, string) {
-	if s.IntendedNs != 0 {
-		return clockRestoreUnknown, "restore step does not intend +0"
-	}
-	if s.Write != clockWriteAcked {
-		return clockRestoreUnknown, "restore write outcome is not an acknowledgement"
-	}
-	if !s.AckKnown {
-		return clockRestoreUnknown, "restore acknowledgement time was not recorded"
-	}
-	owned := l.Owned
-	owned.ExpectedText = "+0"
-	if r := verifyClockLiveFileMode(owned, s.File); r.Verdict != clockProvenanceValid {
-		if r.Verdict == clockProvenanceInconclusive {
-			return clockRestoreUnknown, "owned file: " + r.Reason
-		}
+	if r := verifyClockLiveFileMode(l.Owned, "+0", s.File); r.Verdict != clockProvenanceValid {
 		return clockRestoreNotRestored, "owned file: " + r.Reason
 	}
-	if !s.SampleKnown || !s.TargetSampleOK || !s.Measured.Known {
-		return clockRestoreAckOnly, "restore write acknowledged and file reread, but the target was not measured"
+	measured := s.Sample.Offset
+	if !measured.overlaps(l.Baseline) {
+		return clockRestoreNotRestored, "measurement after the cache window is outside the reference interval"
 	}
-	if !sameInstance(l.Target, s.Target) {
-		return clockRestoreNotRestored, "measurement came from a different process instance; a replacement is never restored by name"
+	if measured.overlaps(shift) {
+		return clockRestoreUnknown, "measured interval contains both the reference and the offset and does not discriminate"
 	}
-	if s.SampleLoMono < s.AckedMono {
-		return clockRestoreUnknown, "measurement bracket starts before the restore acknowledgement"
-	}
-	if s.Measured.overlaps(l.Baseline) {
-		if s.Measured.overlaps(shift) {
-			return clockRestoreUnknown, "measured interval contains both the reference and the offset and does not discriminate"
-		}
-		return clockRestoreVerified, "same instance measured inside the reference interval after the +0 acknowledgement"
-	}
-	win, known := settleWindowNs(l.CacheSec)
-	if !known {
-		return clockRestoreUnknown, "cache duration unknown, so a mismatch cannot be attributed"
-	}
-	if s.SampleLoMono < s.AckedMono+win {
-		return clockRestoreUnknown, "mismatch inside the cache window that follows the restore acknowledgement"
-	}
-	return clockRestoreNotRestored, "measurement after the cache window is outside the reference interval"
+	return clockRestoreVerified, "same instance measured inside the reference interval after the +0 acknowledgement"
 }

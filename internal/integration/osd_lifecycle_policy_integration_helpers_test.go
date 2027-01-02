@@ -100,11 +100,7 @@ func checkIndividualNoOut(t *testing.T, ctx context.Context, c *ceph.Container, 
 	}
 	hold := func(h *override.OSDFlagHandle, err error) *override.OSDFlagHandle {
 		t.Helper()
-		t.Cleanup(func() {
-			if err := h.Restore(context.Background()); err != nil {
-				t.Errorf("restore noout: %v", err)
-			}
-		})
+		harness.RestoreOnCleanup(t, "noout", h)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,8 +1,8 @@
 package ceph
 
 import (
+	"errors"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -26,12 +26,13 @@ func TestParseObjectWatchers(t *testing.T) {
 }
 
 func TestObjectWatchersRefusesUnsafeNamesBeforeCommands(t *testing.T) {
-	// An empty Container has no control CLI, so a command attempt would fail
-	// with a different error than the validation checked here.
-	cluster := &Container{}
+	cluster, ctr := newObserverRadosCluster()
 	for _, args := range [][3]string{{"bad pool", "", "obj"}, {"pool", "-ns", "obj"}, {"pool", "", ""}, {"pool", "", "--all"}, {"pool", "", "a\nb"}} {
-		if _, err := (&Observer{target: cluster}).ObjectWatchers(t.Context(), args[0], args[1], args[2]); err == nil || !(strings.Contains(err.Error(), "name") || strings.Contains(err.Error(), "empty")) {
+		if _, err := (&Observer{target: cluster}).ObjectWatchers(t.Context(), args[0], args[1], args[2]); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("%q: error=%v", args, err)
 		}
+	}
+	if got := ctr.commands(); len(got) != 0 {
+		t.Fatalf("a refused name ran commands: %q", got)
 	}
 }

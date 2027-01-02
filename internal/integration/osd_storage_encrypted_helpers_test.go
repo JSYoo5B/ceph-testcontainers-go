@@ -831,8 +831,11 @@ func (k *encKeeper) exec(ctx context.Context, input []byte, action string, args 
 // its receipt, or why there is none.
 func (k *encKeeper) try(ctx context.Context, input []byte, action string, args ...string) (encReply, error) {
 	out, errOut, code, err := k.exec(ctx, input, action, args...)
-	if err != nil || code != 0 {
+	if err != nil {
 		return encReply{}, fmt.Errorf("keeper %s: exit %d %w: %s %s", action, code, err, out, errOut)
+	}
+	if code != 0 {
+		return encReply{}, fmt.Errorf("keeper %s: exit %d: %s %s", action, code, out, errOut)
 	}
 	r, err := parseEncReply(out, action)
 	if err != nil {

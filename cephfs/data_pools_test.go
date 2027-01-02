@@ -275,8 +275,14 @@ func TestCephFSDataPoolLostReplyRecoveryAndReplacedID(t *testing.T) {
 		if err != nil || confirmed.identity != attempt.identity {
 			t.Fatalf("unknown success did not reconcile: %+v %v", confirmed, err)
 		}
-		if count := slices.Index(c.calls, "fs add_data_pool fixture 3"); count < 0 {
-			t.Fatal("attachment was never attempted")
+		attempts := 0
+		for _, call := range c.calls {
+			if call == "fs add_data_pool fixture 3" {
+				attempts++
+			}
+		}
+		if attempts != 1 {
+			t.Fatalf("attachment was sent %d times, want once", attempts)
 		}
 	}
 	fs, c := dataPoolsFixture(t)
@@ -377,7 +383,6 @@ func TestCephFSUnusedDataPoolRemovalRefusesReferencesAndExternalEdits(t *testing
 			}
 		})
 	}
-	dataPoolsFixture(t)
 	if err := (&DataPool{Name: "data", ID: 2}).RemoveUnused(t.Context()); err == nil {
 		t.Fatal("unowned default pool accepted")
 	}

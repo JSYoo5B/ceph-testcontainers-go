@@ -104,13 +104,7 @@ func testManagerWatch(t *testing.T) {
 		addresses[manager.DaemonName] = address + ":9283"
 	}
 	module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := module.Restore(cleanup); err != nil {
-			t.Errorf("restore prometheus: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "prometheus", module)
 	if err != nil {
 		t.Fatal("enable prometheus", err)
 	}

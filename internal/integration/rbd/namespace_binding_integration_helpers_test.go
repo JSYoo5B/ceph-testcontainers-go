@@ -88,11 +88,11 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 			if index > 0 {
 				previous := statuses[0]
 				if status.LeaderInstanceID != previous.LeaderInstanceID || status.LeaderDaemonName != previous.LeaderDaemonName || !slices.Equal(status.Instances, previous.Instances) || !slices.Equal(status.ExpectedDaemons, previous.ExpectedDaemons) {
-					t.Fatal("namespace views elected separate owner cohorts")
+					t.Fatalf("%s: the view of %q has the leader and instances %+v, the view of %q %+v", phase, mappings[index], status, mappings[0], previous)
 				}
 				for name, daemon := range status.Daemons {
 					if daemon.ContainerID != previous.Daemons[name].ContainerID || daemon.ClientName != previous.Daemons[name].ClientName || daemon.InstanceID != previous.Daemons[name].InstanceID {
-						t.Fatal("bound views adopted separate actual processes")
+						t.Fatalf("%s: the daemon %s is %+v in the view of %q and %+v in the view of %q", phase, name, daemon, mappings[index], previous.Daemons[name], mappings[0])
 					}
 				}
 			}
@@ -134,11 +134,11 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 			harness.RBDScopeIO(t, ctx, sourceClient, "read", sourceStatus.FSID, pool, mapping[0], "volume", 0, payloads[index])
 			image := rbdNamespaceBindingNativeIdentity(t, ctx, sourceClient, destinationClient, pool, mapping, mode)
 			if seen[image.globalID] {
-				t.Fatal("distinct namespace image names shared a native global ID")
+				t.Fatalf("%s: the image of %q has the global ID %s of an earlier image", phase, mapping, image.globalID)
 			}
 			seen[image.globalID] = true
 			if images[index].globalID != "" && images[index] != image {
-				t.Fatal("process topology change replaced original native images")
+				t.Fatalf("%s: the images of %q are %+v, want the earlier %+v", phase, mapping, image, images[index])
 			}
 			images[index] = image
 			t.Logf("RBD_NAMESPACE_BINDING_BYTES phase=%s mapping=%q mode=%s bytes=%d sha256=%x checkpoint_id=%d source_id=%s destination_id=%s global_id=%s", phase, mapping, mode, len(payloads[index]), sha256.Sum256(payloads[index]), checkpoints[index], image.sourceID, image.destinationID, image.globalID)
@@ -204,11 +204,11 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 	}
 	if base[0].Mode == "init-only" {
 		if view, err := owner.BindNamespace(ctx, "", ""); err == nil || view != nil {
-			t.Fatal("read-only binding activated init-only default namespace")
+			t.Fatalf("binding the init-only default namespace returned a view: %t, %v; want only an error", view != nil, err)
 		}
 	}
 	if current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}; current != base {
-		t.Fatal("rejected default binding changed original base")
+		t.Fatalf("the rejected binding changed the default policies: before=%+v after=%+v", base, current)
 	}
 	t.Logf("RBD_NAMESPACE_BINDING_COMPLETE customizers=%d owned_daemons=%d views=%d mappings=%q same_pool=%s", customizers.Load(), len(owner.Daemons()), len(views), mappings, pool)
 }
@@ -309,7 +309,7 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 		wantBase = "image"
 	}
 	if base[0].Mode != wantBase || base[1].Mode != wantBase {
-		t.Fatal("named owner activated an unrequested default policy")
+		t.Fatalf("the default namespaces have the policies %+v, want mode %s", base, wantBase)
 	}
 	identity := harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool)
 	// The caller configures existing sibling namespace policies explicitly. Bind
@@ -340,7 +340,7 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 	for index, mapping := range mappings {
 		views[index], err = owner.BindNamespace(ctx, mapping[0], mapping[1])
 		if err != nil || views[index] == nil {
-			t.Fatal("bind explicit native sibling", err)
+			t.Fatalf("bind %q: view returned: %t, %v", mapping, views[index] != nil, err)
 		}
 		policies[index] = [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}
 		wantScope := "image"
@@ -348,7 +348,7 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 			wantScope = "pool"
 		}
 		if policies[index][0].Mode != wantScope || policies[index][1].Mode != wantScope || policies[index][0].Remote != mapping[1] || policies[index][1].Remote != mapping[0] {
-			t.Fatal("independent sibling original policy is incompatible")
+			t.Fatalf("the policies of %q are %+v, want mode %s and each other as the remote namespace", mapping, policies[index], wantScope)
 		}
 		zero, err := views[index].ReceiverStatus(ctx)
 		if err != nil || zero.Ready || len(zero.Daemons) != 0 || zero.PeerID != identity.PeerUUID {
@@ -356,13 +356,13 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 		}
 	}
 	if len(owner.Daemons()) != 0 || owner.Container != nil || customizers.Load() != 0 {
-		t.Fatal("binding allocated daemon resources or customized receiver")
+		t.Fatalf("binding left %d daemons, a container: %t and %d customizer runs, want none", len(owner.Daemons()), owner.Container != nil, customizers.Load())
 	}
 	oracle.AssertPolicyOnly(t, ctx, 2, "rbd-shared-bindings")
 	checkPolicies := func() {
 		t.Helper()
 		if current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}; current != base {
-			t.Fatal("binding silently rebased original default policies")
+			t.Fatalf("the default policies changed: before=%+v after=%+v", base, current)
 		}
 		for index, mapping := range mappings {
 			current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, mapping[0]), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, mapping[1])}

@@ -58,16 +58,17 @@ func testDaemonAdminSocket(t *testing.T, opts ...testcontainers.ContainerCustomi
 	applied := waitAdminSocketOSDEpoch(t, ctx, cluster, after)
 	t.Logf("osd.0 applied OSDMap epoch %d (cluster epoch %d, before pool %d)", applied, after, before)
 
-	// A frozen OSD accepts the connection but never replies. Canceling the
-	// call must also end its CLI process group in the control container, so
-	// repeated canceled calls do not accumulate, and must leave other calls
-	// running. A cancel at any point of startup, including before the CLI is
-	// visible, must not let a CLI start afterwards.
+	// A frozen OSD never replies: the kernel queues the connection and the
+	// process does not accept it. Canceling the call must also end its CLI
+	// process group in the control container, so repeated canceled calls do
+	// not accumulate, and must leave other calls running. A cancel at any
+	// point of startup, including before the CLI is visible, must not let a
+	// CLI start afterwards.
 	//
-	// A frozen OSD never accepts either, so every CLI that connected keeps
-	// its place in the socket's listen queue after it is killed. The daemon
-	// listens with a backlog of 5, which Linux admits one beyond: on Tentacle
-	// and Umbrella the seventh connect fails with EAGAIN, and that CLI exits
+	// Every CLI that connected keeps its place in the socket's listen queue
+	// after it is killed, until the OSD runs again. The daemon listens with a
+	// backlog of 5, which Linux admits one beyond: on Tentacle and Umbrella
+	// the seventh connect fails with EAGAIN, and that CLI exits
 	// before it is canceled. Each group of calls therefore starts on a
 	// freshly frozen OSD, whose resume between groups drains the queue, and
 	// makes at most two connections.

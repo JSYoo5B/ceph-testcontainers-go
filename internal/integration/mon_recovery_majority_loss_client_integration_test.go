@@ -30,11 +30,13 @@ func monLossCallsShort(calls []monLossCall) string {
 
 // TestMonMajorityLossClientCalls records what an established librados client
 // and a new librados connection do while a five-MON cluster has no majority,
-// and what the data looks like after the majority is back. The outage is the
-// one that TestMonMajorityLossLocalOracle establishes from the MONs' own local
-// mon_status: three of five MONs lose their public endpoint, one after
-// another, without a restart. The client receipts are separate from that
-// oracle and never decide whether a majority exists.
+// and what the data looks like after the majority is back. Three of five MONs
+// lose their public endpoint, one after another and without a process restart,
+// then regain it in two steps. The MONs' own local mon_status, which is served
+// without a quorum, decides every state: the identity of every MON (FSID,
+// container generation, public address, monmap, uptime continuity) is captured
+// before the first cut and must be the same after recovery. The client receipts
+// are separate from that oracle and never decide whether a majority exists.
 //
 // A retained client opens its session and ioctx before the first interruption
 // and keeps them. It repeats one read of a seeded object and one write of a

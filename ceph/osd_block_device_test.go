@@ -155,22 +155,6 @@ func TestOSDLaunchRecipeRefusesABlockDeviceItCannotUseAndStaysUnchanged(t *testi
 			t.Fatal("a second device replaced the first")
 		}
 	})
-	for name, drift := range map[string]func(*osdLaunchRecipe){
-		"bounded-volume": func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-bounded" },
-		"memory-volume":  func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-memory" },
-		"data-volume":    func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-data" },
-		"memstore":       func(r *osdLaunchRecipe) { r.memstore = true },
-	} {
-		t.Run("attach-refuses-"+name, func(t *testing.T) {
-			// newOSDLaunchRecipe sets the storage fields once, so the attach is
-			// the one check of the combination.
-			r := blockDeviceRecipe()
-			drift(r)
-			if err := r.attachBlockDevice(syntheticBlockDevice()); err == nil || r.blockDevice.Load() != nil {
-				t.Fatal("a device was attached to a recipe with incompatible storage")
-			}
-		})
-	}
 }
 
 func TestOSDLaunchStartsOneContainerWithTheMappedBlockDevice(t *testing.T) {

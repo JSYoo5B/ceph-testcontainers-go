@@ -88,7 +88,7 @@ func TestOSDRetainedReopen(t *testing.T) {
 	// before the fence and the stop.
 	pause, err := fault.Pause(ctx, cluster, original)
 	if pause != nil {
-		defer func() { _ = pause.Resume(context.WithoutCancel(ctx)) }()
+		defer harness.Undo(t, "resume the OSD", pause.Resume)
 	}
 	if err != nil {
 		t.Fatal(err)

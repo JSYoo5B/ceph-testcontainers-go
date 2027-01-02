@@ -3,9 +3,13 @@ package harness
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // A diagnostic read that Docker stalls returns only when its context
@@ -129,5 +133,113 @@ func TestReleaseAfterDiagnosticsDetachesCanceledTestContext(t *testing.T) {
 	ReleaseAfterDiagnostics(tb, time.Minute, check, check)
 	if calls != 2 {
 		t.Fatalf("cleanup callbacks=%d, want 2", calls)
+	}
+}
+
+// undoTB records the errors and the cleanups of a test.
+//
+//testdouble:behavioral-model
+type undoTB struct {
+	testing.TB
+	errs     []string
+	cleanups []func()
+}
+
+func (tb *undoTB) Helper()          {}
+func (tb *undoTB) Cleanup(f func()) { tb.cleanups = append(tb.cleanups, f) }
+func (tb *undoTB) Errorf(format string, args ...any) {
+	tb.errs = append(tb.errs, fmt.Sprintf(format, args...))
+}
+
+func (tb *undoTB) finish() {
+	for _, cleanup := range slices.Backward(tb.cleanups) {
+		cleanup()
+	}
+}
+
+// undoHandle records the contexts that undid it and answers with err.
+type undoHandle struct {
+	err  error
+	ctxs []context.Context
+}
+
+func (h *undoHandle) Restore(ctx context.Context) error {
+	if h == nil {
+		return errors.New("the handle is unavailable")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	h.ctxs = append(h.ctxs, ctx)
+	return h.err
+}
+
+func (h *undoHandle) Terminate(ctx context.Context, _ ...testcontainers.TerminateOption) error {
+	return h.Restore(ctx)
+}
+
+func TestUndoOnCleanup(t *testing.T) {
+	for _, kind := range []struct {
+		name     string
+		register func(testing.TB, string, *undoHandle)
+	}{
+		{"restore", RestoreOnCleanup[*undoHandle]},
+		{"terminate", TerminateOnCleanup[*undoHandle]},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name   string
+				handle *undoHandle
+				want   []string
+			}{
+				{"succeeds", &undoHandle{}, nil},
+				{"fails", &undoHandle{err: errors.New("engine refused")}, []string{kind.name + " noout: engine refused"}},
+				{"nil handle", nil, nil},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					tb := &undoTB{TB: t}
+					kind.register(tb, "noout", tc.handle)
+					if tc.handle != nil && len(tc.handle.ctxs) != 0 {
+						t.Fatal("undone before the cleanup")
+					}
+					tb.finish()
+					if !slices.Equal(tb.errs, tc.want) {
+						t.Fatalf("reported %q, want %q", tb.errs, tc.want)
+					}
+					if tc.handle == nil {
+						return
+					}
+					if len(tc.handle.ctxs) != 1 {
+						t.Fatalf("undone %d times, want once", len(tc.handle.ctxs))
+					}
+					if _, bounded := tc.handle.ctxs[0].Deadline(); !bounded {
+						t.Fatal("the cleanup context has no deadline")
+					}
+				})
+			}
+		})
+	}
+}
+
+// A failed change reports its own error. Its handle is restored if it has one,
+// and adds no second error if it has none.
+func TestRestoreOnCleanupAfterAFailedChange(t *testing.T) {
+	for name, handle := range map[string]*undoHandle{"with a handle": {}, "without a handle": nil} {
+		t.Run(name, func(t *testing.T) {
+			tb := &undoTB{TB: t}
+			change := func() (*undoHandle, error) { return handle, errors.New("reply lost") }
+			changed, err := change()
+			RestoreOnCleanup(tb, "noout", changed)
+			if err != nil {
+				tb.Errorf("set noout: %v", err)
+			}
+			tb.finish()
+			if want := []string{"set noout: reply lost"}; !slices.Equal(tb.errs, want) {
+				t.Fatalf("reported %q, want %q", tb.errs, want)
+			}
+			if handle != nil && len(handle.ctxs) != 1 {
+				t.Fatalf("restored %d times, want once", len(handle.ctxs))
+			}
+		})
 	}
 }

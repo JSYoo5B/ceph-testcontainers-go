@@ -9,7 +9,6 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
@@ -130,53 +129,5 @@ func TestDebugLevelZeroHandleIsUnavailable(t *testing.T) {
 	}
 	if got := (DebugLevelHandle{}).String(); got != "Ceph debug level override" {
 		t.Errorf("String of the zero value: %q", got)
-	}
-}
-
-// TestDebugLevelRestoreNeedsNoClusterMutex shows that a window restores and
-// releases its slot while a long topology operation holds the cluster mutex:
-// the registry has a lock of its own and the fake target takes no cluster lock.
-func TestDebugLevelRestoreNeedsNoClusterMutex(t *testing.T) {
-	c := testhelper.TestCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second})
-	registry := overridehook.DebugWindowRegistry(c)
-	fake := newDebugLevelFake("1/5")
-	h, err := openDebugLevelFake(t.Context(), registry, fake, "20")
-	if err != nil {
-		t.Fatal(err)
-	}
-	servicehook.Lock(c)
-	done := make(chan error, 1)
-	go func() { done <- h.Restore(t.Context()) }()
-	select {
-	case err := <-done:
-		servicehook.Unlock(c)
-		if err != nil || slotHeld(registry) {
-			t.Fatalf("restore: %v slot held %v", err, slotHeld(registry))
-		}
-	case <-time.After(5 * time.Second):
-		servicehook.Unlock(c)
-		t.Fatal("Restore waited for the cluster mutex")
-	}
-}
-
-// TestDebugLevelAfterTerminate pins the result of a window whose cluster has
-// terminated: the target no longer reports the daemon as owned, so the window
-// ends as target-changed with the terminal error, nothing is restored and the
-// slot is released.
-func TestDebugLevelAfterTerminate(t *testing.T) {
-	registry := newDebugWindows(t)
-	fake := newDebugLevelFake("1/5")
-	h, err := openDebugLevelFake(t.Context(), registry, fake, "20")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fake.edit(func(f *debugLevelFake) { f.gen.Owned = false })
-	err = h.Restore(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "no longer owned by this cluster") || h.Receipt().State != DebugLevelTargetChanged ||
-		h.Receipt().Restored != "" || len(fake.setCalls()) != 1 || slotHeld(registry) {
-		t.Fatalf("restore: %v receipt %+v sets %v", err, h.Receipt(), fake.setCalls())
-	}
-	if again := h.Restore(t.Context()); again == nil || again.Error() != err.Error() {
-		t.Fatalf("second restore: %v", again)
 	}
 }

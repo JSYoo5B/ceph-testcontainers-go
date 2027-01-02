@@ -37,13 +37,7 @@ func rgwRoles(t *testing.T, host bool) {
 		{Section: "client.admin", Name: "rgw_s3_auth_use_sts", Value: "true"},
 	} {
 		change, err := override.SetConfig(ctx, cluster, setting)
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-			defer stop()
-			if err := change.Restore(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		harness.RestoreOnCleanup(t, setting.Name, change)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -378,13 +372,7 @@ func checkRoleOverride(t *testing.T, ctx context.Context, p s3Probe, key *rgw.S3
 	check(read, "accepted", "refused")
 	changed := strings.Replace(read, "/allowed", "/excluded", 1)
 	h, err := role.OverridePolicy(ctx, rgw.RolePolicy{Name: "read-allowed", Document: changed})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := h.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the role policy", h)
 	if err != nil {
 		t.Fatal(err)
 	}

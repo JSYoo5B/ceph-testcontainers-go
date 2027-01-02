@@ -588,13 +588,7 @@ func runCephFSOSDFullRetainedClient(t *testing.T) {
 	repokePG := probeServingPG(t, ctx, m.Cluster, pool, writer.Inodes[1])
 
 	fill, err := override.SetFullRatios(ctx, m.Cluster, ceph.FullRatios{NearFull: .0001, BackfillFull: .0002, Full: .0003})
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := fill.Restore(restoreCtx); err != nil {
-			t.Errorf("restore full ratios: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "full ratios", fill)
 	if err != nil {
 		t.Fatal("apply full ratios:", err)
 	}

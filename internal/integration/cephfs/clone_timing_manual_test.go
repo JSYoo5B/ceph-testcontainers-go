@@ -42,13 +42,7 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 	// Keep the same diagnostic level in both cohorts. It is needed to observe
 	// capture at worker entry, rather than infer consumption from config get.
 	debug, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "debug_mgr", Value: "10"})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := debug.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "debug_mgr", debug)
 	if err != nil {
 		t.Fatal(err)
 	}

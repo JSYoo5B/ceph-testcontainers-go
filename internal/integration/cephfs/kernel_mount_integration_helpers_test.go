@@ -49,15 +49,8 @@ func kernelFilesystemCluster(t *testing.T, ctx context.Context, auth ceph.AuthCo
 func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem, *subvolume.Subvolume, *subvolume.Authorization) {
 	t.Helper()
 	cluster, admin, fs := kernelFilesystemCluster(t, ctx, auth, cephfs.Config{Name: "kmount"}, opts...)
-	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "tenant", SizeBytes: 64 << 20, NamespaceIsolated: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	grant, err := volume.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "kmount-writer", Access: "rw"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cluster, admin, fs, volume, grant
+	volume, grants := kernelTenant(t, ctx, fs, "tenant", subvolume.AuthorizationConfig{ClientID: "kmount-writer", Access: "rw"})
+	return cluster, admin, fs, volume, grants[0]
 }
 
 // startKernelMount mounts config and registers its Terminate. It skips the
@@ -190,32 +183,26 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 	}
 
 	consumer := startMountConsumer(t, ctx, subject)
-	code, out := mountConsumerRun(t, ctx, consumer, mountPayloadScript("payload", "ctg-kmount-subject"))
-	fields := strings.Fields(out)
-	if code != 0 || len(fields) != 2 {
-		t.Fatalf("the consumer's write exited %d: %s", code, out)
+	written, inode := writeMountPayload(t, ctx, consumer, "payload", "ctg-kmount-subject")
+	if read := consumerDigest(t, ctx, consumer, "payload"); read != written {
+		t.Fatalf("the consumer read %s, wrote %s", read, written)
 	}
-	written, inode := fields[0], fields[1]
-	if code, read := mountConsumerRun(t, ctx, consumer, `sha256sum /data/payload | cut -d' ' -f1`); code != 0 || read != written {
-		t.Fatalf("the consumer read %s (exit %d), wrote %s", read, code, written)
-	}
-	stored := harness.ExecOutput(t, ctx, admin, "sh", "-c", `rados -p "$1" -N "$2" get "$3" - | sha256sum | cut -d' ' -f1`, "sh", grant.DataPool, grant.PoolNamespace, inode+".00000000")
-	if stored != written {
+	if stored := radosDigest(t, ctx, admin, grant, inode); stored != written {
 		t.Fatalf("RADOS object %s.00000000 in %s/%s has %s, the consumer wrote %s", inode, grant.DataPool, grant.PoolNamespace, stored, written)
 	}
 
 	readOnlyConfig := config
 	readOnlyConfig.ReadOnly = true
 	frozen := startKernelMount(t, ctx, cluster, readOnlyConfig)
-	if !slices.Contains(strings.Split(frozen.Mount.Options, ","), "ro") && !strings.HasPrefix(frozen.Mount.Options, "ro") {
-		t.Logf("superblock options of the read-only mount: %s", frozen.Mount.Options)
+	if !frozen.Mount.ReadOnly {
+		t.Fatalf("the read-only mount reports a writable mount: %+v", frozen.Mount)
 	}
 	reader := startMountConsumer(t, ctx, frozen)
-	if code, read := mountConsumerRun(t, ctx, reader, `sha256sum /data/payload | cut -d' ' -f1`); code != 0 || read != written {
-		t.Fatalf("the read-only mount reads %s (exit %d), want %s", read, code, written)
+	if read := consumerDigest(t, ctx, reader, "payload"); read != written {
+		t.Fatalf("the read-only mount reads %s, want %s", read, written)
 	}
-	if code, out := mountConsumerRun(t, ctx, reader, `echo denied > /data/denied`); code == 0 {
-		t.Fatalf("a write through the read-only mount succeeded: %s", out)
+	if code, out := mountConsumerRun(t, ctx, reader, `echo denied > /data/denied`); code == 0 || !strings.Contains(out, "Read-only file system") {
+		t.Fatalf("a write through the read-only mount: exit %d: %s", code, out)
 	}
 	if err := reader.Terminate(ctx); err != nil {
 		t.Fatal(err)
@@ -253,8 +240,8 @@ func testCephFSKernelMount(t *testing.T, opts ...testcontainers.ContainerCustomi
 }
 
 // testCephFSKernelMountRefusals checks the refusals that leave no mount
-// behind: a missing root and an identity without MDS access, and, on the
-// release's default keys, an engine kernel without the key type's cipher.
+// behind: an edited filesystem descriptor, a missing root and an identity
+// without MDS access.
 func testCephFSKernelMountRefusals(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
