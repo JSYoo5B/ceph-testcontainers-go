@@ -239,9 +239,12 @@ func isTopologyAcquire(call *ast.CallExpr) bool {
 // releases it after, never takes Container.mu once it holds it, and Terminate
 // takes the topology lock before the startup lock. Only terminate, AdoptAdminKeyring,
 // featureClient.startedContainer and the unit seam's UnitSwapFeatureClient
-// may hold it.
+// may hold it. replaceAdminCLIs, a step of AdoptAdminKeyring, uses the methods
+// under its caller's locks.
 func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
+	const step = "replaceAdminCLIs"
 	holders := map[string]bool{}
+	stepCalls := 0
 	var problems []string
 	for _, parsed := range parseProductionFiles(t) {
 		for _, decl := range parsed.Decls {
@@ -266,6 +269,10 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				if !ok {
 					return true
 				}
+				if method.Sel.Name == step {
+					stepCalls++
+					needs = append(needs, call.Pos())
+				}
 				recv, ok := method.X.(*ast.SelectorExpr)
 				if !ok || recv.Sel.Name != "toolkit" {
 					return true
@@ -282,7 +289,7 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				}
 				return true
 			})
-			if lockAt == token.NoPos && len(needs) == 0 {
+			if lockAt == token.NoPos && (len(needs) == 0 || fn.Name.Name == step) {
 				continue
 			}
 			holders[fn.Name.Name] = true
@@ -307,6 +314,9 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				problems = append(problems, fn.Name.Name+" must hold the topology lock before it takes toolkit.lock")
 			}
 		}
+	}
+	if stepCalls == 0 {
+		problems = append(problems, step+" is never called")
 	}
 	if len(holders) != 4 || !holders["AdoptAdminKeyring"] || !holders["terminate"] || !holders["startedContainer"] || !holders["UnitSwapFeatureClient"] {
 		problems = append(problems, "the holders of the startup lock changed: "+join(slices.Sorted(maps.Keys(holders))))

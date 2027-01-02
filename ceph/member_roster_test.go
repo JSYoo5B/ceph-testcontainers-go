@@ -271,7 +271,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"UnitServices":      {"hook", []string{"serviceCopy"}},
 
 	"serviceContainers":        {"takes", []string{"sortedServices"}},
-	"AdoptAdminKeyring":        {"takes", []string{"eachManager"}},
+	"refreshCoreDaemons":       {"holds", []string{"eachManager"}},
 	"Managers":                 {"takes", []string{"eachManager", "managerCount"}},
 	"MGRConfigTargets":         {"holds", []string{"eachManager"}},
 	"WaitMGRConfigDelivery":    {"holds", []string{"manager"}},

@@ -254,7 +254,7 @@ var bootstrapRecordCallers = map[string]stateCaller{
 	"recordCephVersion":                {"startup", []string{"recordVersion"}},
 	"staticFacts":                      {"lockfree", []string{"rawVersion"}},
 	"RefreshServiceAdminKeyring":       {"free", []string{"clones"}},
-	"AdoptAdminKeyring":                {"free", []string{"clones", "publishKeyring"}},
+	"publishKey":                       {"free", []string{"clones", "publishKeyring"}},
 	"adminClient":                      {"free", []string{"clones"}},
 	"currentMonitorBootstrapAddresses": {"free", []string{"confirmedTemplate"}},
 	"finishMonitorRejoin":              {"free", []string{"confirmedTemplate"}},
