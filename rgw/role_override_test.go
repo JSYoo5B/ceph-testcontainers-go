@@ -71,6 +71,44 @@ func TestRoleOverrideLostReply(t *testing.T) {
 	}
 }
 
+// Every refusal before a native command says what to do about it.
+func TestRoleOverrideNamesItsRefusal(t *testing.T) {
+	unstopped := &ceph.NativeCommandUnstoppedError{}
+	for name, tc := range map[string]struct {
+		edit   func(*Role)
+		policy RolePolicy
+		want   string
+	}{
+		"unconfirmed role":      {func(r *Role) { r.state.handoff = "" }, RolePolicy{"read", testList}, "RGW role creation has not been confirmed"},
+		"document not object":   {nil, RolePolicy{"read", "[]"}, "RGW role policy document must be a single-line JSON object"},
+		"removed role":          {func(r *Role) { r.state.removed = true }, RolePolicy{"read", testList}, `RGW role "reader" was removed`},
+		"active override":       {func(r *Role) { r.state.override = &rolePolicyChange{} }, RolePolicy{"read", testList}, `RGW role "reader" has an active policy override; call its Restore first`},
+		"unfinished override":   {func(r *Role) { r.state.override, r.state.unstopped = &rolePolicyChange{}, unstopped }, RolePolicy{"read", testList}, `RGW role "reader" has an active policy override; call its Restore first`},
+		"unfinished command":    {func(r *Role) { r.state.unstopped = unstopped }, RolePolicy{"read", testList}, `an earlier command of RGW role "reader" may still run; call Role.Remove to settle it`},
+		"unknown policy name":   {nil, RolePolicy{"outside", testList}, `RGW role "reader" has no fixture policy named "outside"`},
+		"unchanged policy text": {nil, RolePolicy{"read", testRead}, `RGW role policy "read" already has this document`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, ctr := newRoleTestGateway()
+			role, err := g.CreateRole(t.Context(), testRoleConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.edit != nil {
+				tc.edit(role)
+			}
+			before := ctr.mutations()
+			h, err := role.OverridePolicy(t.Context(), tc.policy)
+			if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasSuffix(err.Error(), tc.want) || h.change != nil || ctr.mutations() != before {
+				t.Fatalf("refusal: %v, want %q", err, tc.want)
+			}
+		})
+	}
+	if _, err := (*Role)(nil).OverridePolicy(t.Context(), RolePolicy{"read", testList}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("nil role: %v", err)
+	}
+}
+
 func TestRoleOverrideRefusesDrift(t *testing.T) {
 	for name, edit := range map[string]func(*testRole){
 		"recreation": func(r *testRole) { r.id = "replacement" },
