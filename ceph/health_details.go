@@ -3,7 +3,7 @@ package ceph
 import (
 	"errors"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/healthexpiry"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/healthexpiry"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
