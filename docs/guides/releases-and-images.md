@@ -731,6 +731,25 @@ started with, and the layout is all Tentacle. The monmap epoch moves once, when
 the last MON runs Tentacle and the MONs commit `min_mon_release`. A stopped step never needs anything but the call that failed:
 the retained store and the returned handle are enough to continue.
 
+### Services during a rolling upgrade
+
+`TestRollingUpgradeWithServices` runs the same upgrade on a bridge network under a
+filesystem with one active MDS, one gateway and one RBD image, all of 19.2.8.
+The MDS and the gateway keep serving on 19.2.8 until `require-osd-release` is
+`tentacle`. Then they move:
+
+1. The MDS: `Stop`, `ceph mds fail` with its GID, then `MDS.StartReplacement` with the
+   Tentacle image. The new MDS takes rank 0. `MDS.RemoveStopped` removes the old one.
+2. The gateway: no operation replaces a gateway outside multisite. The test
+   calls `Gateway.Remove`, then `rgw.Start` with
+   `rgw.Config{SkipUserCreation: true}` and `testcontainers.WithImage`, because
+   `rgw.Start` otherwise uses the image that the cluster started with. The
+   user, its buckets and its objects stay, and S3 is down in between.
+
+After every step the running MDS and gateway must report the expected release, and a
+19.2.8 and a 20.2.6 client each open new connections, write, and read everything back.
+A client session that stays open over the MDS change is not covered.
+
 ## Mixed-release runs
 
 The module supports clusters whose roles all run one release.
@@ -740,6 +759,10 @@ The following mixed-release runs establish only the results shown.
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 20.2.6; the fixture's CLI and client toolkit stay on 19.2.8 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
 | [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentacleToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2, from 20.2.6 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the three completed upgrades, and recovery of a MON after a refused version gap |
+| [Services during a rolling upgrade](#services-during-a-rolling-upgrade) (`TestRollingUpgradeWithServices`) | MONs, MGR and OSDs moved from 19.2.8 to 20.2.6 under an MDS, a gateway and an RBD image of 19.2.8, then the MDS and the gateway; clients of both releases throughout | After every step new connections of both clients wrote and read back files, RBD ranges and RADOS objects, and S3 objects read back. S3 was down while the gateway was removed and started again |
+| OSD recovery between two releases (`TestOSDMixedReleaseRecoveryAndBackfill`) | MONs and MGR of 20.2.6 with one OSD of 19.2.8 and one of 20.2.6, and the same with 21.2.2 over 20.2.6; `require-osd-release` stays at the older release | Log recovery and backfill of an older replica from a newer primary and of a newer replica from an older primary, with every object read back |
+| OSD faults between two releases (`TestOSDMixedReleaseHeartbeatFailure`, `TestOSDMixedReleaseSecondFault`) | The same clusters with three and four OSDs; `require-osd-release` stays at the older release | Two older OSDs reported a newer one whose cluster network was cut, and it returned. An OSD stopped while it was backfilled in place of an OSD of the other release. All PGs became clean and every acknowledged write read back |
+| MGR modules, diagnostics and verification after a MGR change (`TestManagerModulesOnMixedRelease`) | A 19.2.8 cluster with a filesystem whose MGR moved to 20.2.6, and a 20.2.6 cluster whose MGR moved to 21.2.2 | Subvolumes, minute and month snapshot schedules and quiesce sets worked before and after the change, and the new MGR kept the older schedules. Diagnostics were complete. A verification started after the change was clean. One that was active during it reported only the removed and the added MGR as gaps |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback | Squid 19.2.5 cluster and writer RGW with a Tentacle reader RGW on the same cluster | The 20.2.2 reader doubled the stored ARN prefix. The 20.2.4 reader returned the original destination. This checked only policy readback and did not exercise inter-zone object transfer. |
 | MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 20.2.6 or 21.2.2, then an MDS of the cluster's release | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement, and the files written before read back |
