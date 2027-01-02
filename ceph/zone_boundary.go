@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
