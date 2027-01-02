@@ -177,6 +177,8 @@ func (b *Container) chainEvidence(ctx context.Context) (faulthook.ChainEvidence,
 	return ev, nil
 }
 
+// waitOwner repeats action until the owner reports its operation as done. A
+// reply without an error is always a finished one.
 func (b *Container) waitOwner(ctx context.Context, action string) (ownerReply, error) {
 	for {
 		r, err := b.owner(ctx, action)
