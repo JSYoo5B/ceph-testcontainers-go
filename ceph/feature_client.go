@@ -23,6 +23,10 @@ type featureClient struct {
 	// adminCLIOptions is the recipe of a container that runs the admin CLI.
 	adminCLIOptions func(member string) []testcontainers.ContainerCustomizer
 	facts           func() ClusterFacts
+	// run starts the container. Tests replace it.
+	//
+	//testdouble:wired-operation
+	run func(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 }
 
 // featureClient returns the feature client of the cluster. A nil cluster
@@ -34,6 +38,7 @@ func (c *Container) featureClient() featureClient {
 	return featureClient{
 		toolkit: &c.toolkit, native: &c.native, settings: c.settings,
 		conn: c.conn(), adminCLIOptions: c.adminCLIOptions, facts: c.staticFacts,
+		run: runContainer,
 	}
 }
 
@@ -66,16 +71,13 @@ func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Con
 		return nil, errClusterTerminated
 	}
 	defer func() { f.native.calls.endClientStartup(); cancel() }()
-	if f.toolkit.startupAttempted() {
-		if partial := f.toolkit.current(); partial != nil {
-			if err := partial.Terminate(ctx); !onlyMissingHostResource(err) {
-				return nil, classifyDocker(ctx, fmt.Errorf("remove partial client before retry: %w", err))
-			}
-			f.toolkit.clear()
+	if partial := f.toolkit.current(); partial != nil {
+		if err := partial.Terminate(ctx); !onlyMissingHostResource(err) {
+			return nil, classifyDocker(ctx, fmt.Errorf("remove partial client before retry: %w", err))
 		}
+		f.toolkit.clear()
 	}
-	f.toolkit.markAttempted()
-	ctr, err := runContainer(ctx, images.Client, f.adminCLIOptions("client")...)
+	ctr, err := f.run(ctx, images.Client, f.adminCLIOptions("client")...)
 	f.toolkit.publish(ctr)
 	if err == nil && ctr != nil {
 		output, versionErr := command(ctx, ctr, "ceph", "--version")

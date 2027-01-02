@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func TestImageSetSelectionDoesNotFallback(t *testing.T) {
@@ -124,10 +127,58 @@ func TestTerminationCancelsToolkitStartup(t *testing.T) {
 	}
 }
 
-func TestUnconfirmedToolkitStartIsNotRepeated(t *testing.T) {
-	c := &Container{settings: options{imageSet: &ImageSet{Essential: "core", Client: "toolkit"}}, toolkit: featureClientState{attempted: true}}
-	if ctr, err := c.ClientContainer(t.Context()); ctr != nil || err == nil {
-		t.Fatalf("unconfirmed startup retried: %v %v", ctr, err)
+// startedToolkit is a toolkit container that answers ceph --version.
+type startedToolkit struct{ monitorLifecycleDaemon }
+
+func (*startedToolkit) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	return 0, multiplexed(stdcopy.Stdout, "ceph version 20.2.1 (abc) tentacle (stable)"), nil
+}
+
+// toolkitStarts returns the feature client of a cluster whose first start
+// fails and leaves partial, which may be nil, and whose second start returns
+// next. beforeSecond runs when the second start is requested.
+func toolkitStarts(c *Container, partial, next testcontainers.Container, beforeSecond func()) featureClient {
+	c.settings = options{imageSet: &ImageSet{Essential: "core", Client: "toolkit"}, startupTimeout: time.Minute}
+	c.bootstrap.cephVersion = "20.2.1"
+	f := c.featureClient()
+	starts := 0
+	f.run = func(context.Context, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+		starts++
+		if starts == 1 {
+			return partial, errFirstToolkitStart
+		}
+		beforeSecond()
+		return next, nil
+	}
+	return f
+}
+
+var errFirstToolkitStart = errors.New("first toolkit start failed")
+
+func TestToolkitStartRemovesThePartialContainerAndStartsAgain(t *testing.T) {
+	c, partial, next := &Container{}, &monitorLifecycleDaemon{}, &startedToolkit{}
+	removedFirst := false
+	f := toolkitStarts(c, partial, next, func() { removedFirst = partial.terminations == 1 })
+	if _, err := f.startedContainer(t.Context()); !errors.Is(err, errFirstToolkitStart) || c.toolkit.client != partial {
+		t.Fatalf("first start: client %v, %v", c.toolkit.client, err)
+	}
+	got, err := f.startedContainer(t.Context())
+	if err != nil || got != next || c.toolkit.client != next {
+		t.Fatalf("second start: %v, client %v, %v", got, c.toolkit.client, err)
+	}
+	if !removedFirst || partial.terminations != 1 || next.terminations != 0 {
+		t.Fatalf("partial removed before the second start: %t, removals: partial %d, next %d", removedFirst, partial.terminations, next.terminations)
+	}
+}
+
+func TestToolkitStartThatLeftNoContainerStartsAgain(t *testing.T) {
+	c, next := &Container{}, &startedToolkit{}
+	f := toolkitStarts(c, nil, next, func() {})
+	if got, err := f.startedContainer(t.Context()); got != nil || !errors.Is(err, errFirstToolkitStart) {
+		t.Fatalf("first start: %v, %v", got, err)
+	}
+	if got, err := f.startedContainer(t.Context()); err != nil || got != next || c.toolkit.client != next {
+		t.Fatalf("second start: %v, client %v, %v", got, c.toolkit.client, err)
 	}
 }
 
@@ -144,11 +195,12 @@ func TestToolkitPublicationWaitHonorsCancellation(t *testing.T) {
 
 func TestManualToolkitAttachmentWaitsForMonitorTopology(t *testing.T) {
 	c := &Container{settings: options{imageSet: &ImageSet{Essential: "core", Client: "toolkit"}}}
+	c.native.calls.close() // A startup that did not wait returns errClusterTerminated.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	if ctr, err := c.ClientContainer(ctx); ctr != nil || !errors.Is(err, context.DeadlineExceeded) || c.toolkit.attempted {
+	if ctr, err := c.ClientContainer(ctx); ctr != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("attachment raced a topology change or ignored its deadline: %v %v", ctr, err)
 	}
 }
