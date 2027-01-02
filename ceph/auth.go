@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/google/uuid"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // authStore is the cluster's native auth database view: client auth
@@ -184,16 +184,16 @@ func (c *Container) CreateClient(ctx context.Context, name string, caps ClientCa
 	defer cancel()
 	client := &ClientConfig{owner: c, name: entity}
 	client.config = clientConfigBytes(c.bootstrap.rawConfig(), client)
-	return c.authLedger().addClient(ctx, client, generate, capArgs)
+	return c.authLedger().addClient(ctx, control, client, generate, capArgs)
 }
 
 // addClient creates the identity of client, a new descriptor of an admitted
-// call, with the fresh key that generate prints and the caps in capArgs. It
-// refuses an identity that is revoked temporarily or exists already, before
-// any change, with a nil descriptor; from the key generation on it returns
-// client, which is ready once the MONs hold exactly its key. The caller holds
-// c.mu.
-func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generate, capArgs []string) (*ClientConfig, error) {
+// call, with the fresh key that generate prints in control, the cluster's
+// command container, and the caps in capArgs. It refuses an identity that is
+// revoked temporarily or exists already, before any change, with a nil
+// descriptor; from the key generation on it returns client, which is ready once
+// the MONs hold exactly its key. The caller holds c.mu.
+func (l authLedger) addClient(ctx context.Context, control testcontainers.Container, client *ClientConfig, generate, capArgs []string) (*ClientConfig, error) {
 	entity := client.name
 	if err := l.settleClient(ctx, entity); err != nil {
 		return nil, err
@@ -218,8 +218,9 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 			return nil, invalid(fmt.Errorf("cephx identity %q already exists", entity))
 		}
 	}
-	control, err := l.conn.controlContainer(ctx)
-	if err != nil {
+	// Nothing was sent that changes the entry yet, so a call that ended
+	// returns no identity.
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	secret, err := command(ctx, control, generate...)
@@ -232,7 +233,7 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 	// A keyring that this call cannot remove for sure stays recorded, and
 	// later auth calls remove it again.
 	removeKeyring := func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if _, err := command(cleanupCtx, control, "rm", "-f", keyringPath); err != nil {
 			l.authRecords.addStray(control, keyringPath, false)
